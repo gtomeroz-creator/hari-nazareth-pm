@@ -598,7 +598,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '9.2'
+const VERSION = '9.4'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -4222,7 +4222,8 @@ function facImportModal(){
   })
 }
 
-function facParseLedger(grid, knownList, guessOwner, guessCat, ownerKey){
+function facParseLedger(grid, knownList, guessOwner, guessCat, ownerKey, opts){
+  opts=opts||{}
   const T=v=>String(v==null?'':v).replace(/\s+/g,' ').trim()
   let hdr=-1; const C={}
   for(let i=0;i<Math.min(grid.length,30);i++){
@@ -4239,27 +4240,36 @@ function facParseLedger(grid, knownList, guessOwner, guessCat, ownerKey){
       else if(/^פרטים$/.test(x)) C.det=c
       else if(/אסמכתא 1/.test(x)) C.doc=c
       else if(/תאור חשבון נגדי/.test(x)) C.sup=c
+      else if(/^סוג$/.test(x)) C.sug=c
+      else if(/^סוג תנועה$/.test(x)) C.mv=c
     })
     break
   }
   if(hdr<0) throw new Error('לא זוהתה שורת הכותרות של הכרטסת (נדרשות העמודות "חשבון" ו"חובה")')
   const known={}
   ;(knownList||[]).forEach(a=>{ known[a.account_code+'|'+a.account_name]=a })
-  const acc={}, years={}
+  const acc={}, years={}; let skippedCr=0
   for(let i=hdr+1;i<grid.length;i++){
     const r=grid[i]||[]
     const code=T(r[C.acc]); if(!code) continue
     const name=C.name!==undefined?T(r[C.name]):''
     const d=asDate(r[C.date!==undefined?C.date:C.date2]) || asDate(r[C.date2])
     if(!d) continue
-    const amt=(cellNum(r[C.debit])||0)-(C.credit!==undefined?(cellNum(r[C.credit])||0):0)
+    const db=cellNum(r[C.debit])||0
+    const cr=C.credit!==undefined?(cellNum(r[C.credit])||0):0
+    // שורת זכות שהיא העברה פנימית או פקודת יומן אינה מקטינה את ההוצאה — העלות רק עברה לחשבון אחר.
+    const drop=(cr&&opts.creditSkip)?opts.creditSkip(C.mv!==undefined?T(r[C.mv]):''):false
+    if(drop) skippedCr+=cr
+    const amt=db-(drop?0:cr)
     if(!amt) continue
-    const k=code+'|'+name
+    const sug=(opts.catCol&&C.sug!==undefined)?T(r[C.sug]):''
+    const fcat=(sug&&opts.catMap)?opts.catMap(sug):null
+    const k=code+'|'+name+(fcat?'|'+fcat:'')
     if(!acc[k]){
-      const prev=known[k]
-      acc[k]={ code, name, n:0, sum:0, rows:[], known:!!prev,
+      const prev=known[code+'|'+name]
+      acc[k]={ code, name, sug, n:0, sum:0, rows:[], known:!!prev, skip:false, fromFile:!!fcat,
                owner: prev?prev[ownerKey]:(guessOwner(name)||{}).id||null,
-               category: prev&&prev.category?prev.category:guessCat(name) }
+               category: fcat || (prev&&prev.category?prev.category:guessCat(name)) }
     }
     const y=d.getFullYear(), m=d.getMonth()+1
     years[y]=(years[y]||0)+1
@@ -4268,7 +4278,7 @@ function facParseLedger(grid, knownList, guessOwner, guessCat, ownerKey){
       det:C.det!==undefined?T(r[C.det]):'', doc:C.doc!==undefined?T(r[C.doc]):'',
       sup:C.sup!==undefined?T(r[C.sup]):'' })
   }
-  return { accounts:Object.values(acc).sort((a,b)=>b.sum-a.sum), years }
+  return { accounts:Object.values(acc).sort((a,b)=>b.sum-a.sum), years, skippedCr }
 }
 
 /* ─── פרויקטים במתקנים ─── */
@@ -4518,7 +4528,7 @@ const WCAT = { taxes:{t:'מסים אגרות והיטלים',c:'other'}, phone:{
                sand:{t:'פינוי חול וגרוסת',c:'other'}, sludge:{t:'פינוי בוצה',c:'other'},
                water:{t:'מים שפירים',c:'sec-water'}, electricity:{t:'חשמל',c:'kind-up'} }
 const WCAT_ORDER = ['taxes','phone','upkeep','lab','contractors','insurance','arnona',
-                    'polymer','chemicals','sand','sludge','water','electricity']
+                    'chemicals','sand','sludge','water','electricity']
 const WCHAP = { equipment:'השקעות בציוד ומתקנים', sludge:'השקעות לטיפול בבוצה', electric:'עבודות בלוח חשמל', other:'אחר' }
 const WCHAP_ORDER = ['equipment','sludge','electric','other']
 const wName = id => (state.wwtps.find(w=>w.id===id)||{}).name || '— ללא שיוך —'
@@ -4529,8 +4539,29 @@ function guessWCat(name){
   if(/חשמל/.test(s)) return 'electricity'
   if(/קבלן|קבלני|תפעול/.test(s)) return 'contractors'
   if(/כימיק|פולימר|כלור|סודה|ברזל|אלום/.test(s)) return 'chemicals'
+  if(/חול|גרוסת/.test(s)) return 'sand'
   if(/בוצה|פינוי/.test(s)) return 'sludge'
   if(/מעבד|בדיק|דגימ/.test(s)) return 'lab'
+  return 'upkeep'
+}
+
+// עמודת "סוג" בכרטסת המט״שים נושאת את שם הסיווג עצמו, ולכן המיפוי ישיר.
+const WCAT_BY_LABEL = (()=>{ const m={}
+  Object.entries(WCAT).forEach(([k,v])=>{ m[v.t.replace(/\s+/g,'')]=k }); return m })()
+function wCatFromSug(sug){
+  const f=String(sug||'').replace(/\s+/g,'').trim(); if(!f) return null
+  if(/כימיק|פולימר/.test(f)) return 'chemicals'
+  if(WCAT_BY_LABEL[f]) return WCAT_BY_LABEL[f]
+  if(/חול|גרוסת/.test(f)) return 'sand'
+  if(/בוצה/.test(f)) return 'sludge'
+  if(/חשמל/.test(f)) return 'electricity'
+  if(/^מים/.test(f)) return 'water'
+  if(/מעבד|בדיק|דגימ/.test(f)) return 'lab'
+  if(/קבלנ|מפעיל|יוע/.test(f)) return 'contractors'
+  if(/ארנונ/.test(f)) return 'arnona'
+  if(/ביטוח/.test(f)) return 'insurance'
+  if(/טלפון|תקשור/.test(f)) return 'phone'
+  if(/אגר|היטל|^מס/.test(f)) return 'taxes'
   return 'upkeep'
 }
 function guessWwtp(name){
@@ -5141,7 +5172,16 @@ function wBudMetaModal(wid, year, done){
 /* ─── יבוא כרטסת הוצאות מט״שים ─── */
 function wImportModal(){
   modal('יבוא כרטסת הוצאות מט״שים', `
-    <div class="banner info">נקראות עמודות <b>חשבון · תאור · תאריך למאזן · חובה · זכות</b>. הסכומים הם לפני מע״מ, כמו בכרטסת. כל חשבון משויך פעם אחת למט״ש ולסיווג, והשיוך נשמר.</div>
+    <div class="banner info">נקראות עמודות <b>חשבון · תאור · סוג · תאריך למאזן · חובה · זכות</b>. הסכומים הם לפני מע״מ, כמו בכרטסת.<br>
+      <b>חשבון + תאור</b> קובעים את המט״ש, ועמודת <b>סוג</b> קובעת את הסיווג — אותו חשבון מתפצל לכמה סיווגים.
+      הקליטה מחליפה רק את הסיווגים והשנים שמופיעים בקובץ, כך שאפשר לקלוט כרטסת נוספת בלי לדרוס את מה שנקלט קודם.
+      חשבון שאין צורך לייבא — יש להסיר את הסימון בשורה שלו.</div>
+    <div class="field" style="margin-top:14px"><label>שורות זכות
+      <span class="hint">שורות ביטול בחובה שלילי מתקזזות תמיד</span></label>
+      <select id="wg_cr">
+        <option value="net">לקזז זיכויי ספק בלבד · להתעלם מהעברות פנימיות ומפקודות יומן</option>
+        <option value="all">לקזז את כל שורות הזכות · יתרת החשבון כפי שהיא בהנהלת החשבונות</option>
+      </select></div>
     <div class="field" style="margin-top:14px"><label>קובץ הכרטסת <span class="hint">xlsx / xls</span></label>
       <input id="wg_file" type="file" accept=".xlsx,.xls"></div>
     <div id="wg_prev" style="margin-top:16px"></div>
@@ -5149,33 +5189,46 @@ function wImportModal(){
   (ov,close)=>{
     ov.querySelector('[data-c]').onclick=close
     const prev=ov.querySelector('#wg_prev'), btn=ov.querySelector('#save')
-    let G=null
+    let G=null, GRID=null
+    const crSel=ov.querySelector('#wg_cr')
+    function parse(){
+      if(!GRID) return
+      G=facParseLedger(GRID, state.wAcc||[], guessWwtp, guessWCat, 'wwtp_id',
+                       { catCol:true, catMap:wCatFromSug,
+                         creditSkip: crSel.value==='net' ? (mv=>/^(הת|פ)$/.test(mv)) : null })
+      if(!G.accounts.length) throw new Error('לא נמצאו תנועות בקובץ')
+      render()
+    }
+    const fail=err=>{ prev.innerHTML=`<div class="banner err">${esc(err.message||'הקובץ אינו תקין')}</div>`; btn.disabled=true }
+    crSel.onchange=()=>{ try{ parse() }catch(err){ fail(err) } }
     ov.querySelector('#wg_file').onchange=async e=>{
       const f=e.target.files[0]; if(!f) return
       prev.innerHTML='<div class="empty"><span class="spin"></span></div>'
       try{
         const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true})
         const ws=wb.Sheets[wb.SheetNames.find(n=>/כרטסת|תנועות/.test(n))||wb.SheetNames[0]]
-        const grid=XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:null,dateNF:'yyyy-mm-dd'})
-        G=facParseLedger(grid, state.wAcc||[], guessWwtp, guessWCat, 'wwtp_id')
-        if(!G.accounts.length) throw new Error('לא נמצאו תנועות בקובץ')
-        render()
-      }catch(err){ prev.innerHTML=`<div class="banner err">${esc(err.message||'הקובץ אינו תקין')}</div>`; btn.disabled=true }
+        GRID=XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:null,dateNF:'yyyy-mm-dd'})
+        parse()
+      }catch(err){ fail(err) }
     }
     function render(){
-      const rows=G.accounts.reduce((s,a)=>s+a.n,0), sum=G.accounts.reduce((s,a)=>s+a.sum,0)
+      const live=G.accounts.filter(a=>!a.skip)
+      const rows=live.reduce((s,a)=>s+a.n,0), sum=live.reduce((s,a)=>s+a.sum,0)
       prev.innerHTML=`
         <div class="stats" style="margin-bottom:12px">
           <div class="stat"><div class="k">תנועות</div><div class="v num" style="font-size:17px">${n0(rows)}</div></div>
-          <div class="stat"><div class="k">חשבונות</div><div class="v num" style="font-size:17px">${n0(G.accounts.length)}</div></div>
+          <div class="stat"><div class="k">חשבונות</div><div class="v num" style="font-size:17px">${n0(new Set(live.map(a=>a.code)).size)}</div></div>
           <div class="stat"><div class="k">סה״כ לפני מע״מ</div><div class="v num" style="font-size:17px;font-weight:700">${ils(sum)}</div></div>
           <div class="stat"><div class="k">שנים</div><div class="v num" style="font-size:17px">${Object.keys(G.years).join(', ')}</div></div>
+          ${G.skippedCr?`<div class="stat"><div class="k">זכות שלא קוזזה</div><div class="v num" style="font-size:17px">${ils(G.skippedCr)}</div></div>`:''}
         </div>
         <div class="tbl-wrap" style="max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:8px">
-          <table><thead><tr><th>חשבון</th><th>תנועות</th><th>סכום</th><th>מט״ש</th><th>סיווג</th></tr></thead>
-          <tbody>${G.accounts.map((a,i)=>`<tr>
+          <table><thead><tr><th></th><th>חשבון</th><th>סוג בכרטסת</th><th>תנועות</th><th>סכום</th><th>מט״ש</th><th>סיווג</th></tr></thead>
+          <tbody>${G.accounts.map((a,i)=>`<tr${a.skip?' style="opacity:.4"':''}>
+            <td style="text-align:center"><input type="checkbox" data-i="${i}" data-k="use" ${a.skip?'':'checked'}></td>
             <td><div class="pname" style="font-size:12.5px">${esc(a.name)}</div>
                 <div class="pnum" style="font-size:11px">${esc(a.code)}${a.known?' · שויך בעבר':''}</div></td>
+            <td><span class="pnum" style="font-size:12px">${esc(a.sug||'—')}</span></td>
             <td class="num">${n0(a.n)}</td><td class="money num">${ils(a.sum)}</td>
             <td><select class="fsel" data-i="${i}" data-k="owner" style="min-width:180px">
               <option value="">— ללא שיוך —</option>
@@ -5185,27 +5238,51 @@ function wImportModal(){
               ${WCAT_ORDER.map(k=>`<option value="${k}" ${k===a.category?'selected':''}>${WCAT[k].t}</option>`).join('')}
             </select></td></tr>`).join('')}</tbody></table></div>`
       prev.querySelectorAll('select[data-i]').forEach(el=>{
-        el.onchange=()=>{ G.accounts[+el.dataset.i][el.dataset.k]= el.dataset.k==='owner'?(el.value||null):el.value; render() } })
-      btn.disabled=false; btn.textContent=`יבוא ${n0(rows)} תנועות`
+        el.onchange=()=>{ const a=G.accounts[+el.dataset.i]
+          if(el.dataset.k==='owner'){ const w=el.value||null
+            G.accounts.forEach(x=>{ if(x.code===a.code&&x.name===a.name) x.owner=w })
+          } else a.category=el.value
+          render() } })
+      prev.querySelectorAll('input[data-k="use"]').forEach(el=>{
+        el.onchange=()=>{ G.accounts[+el.dataset.i].skip=!el.checked; render() } })
+      btn.disabled=!rows; btn.textContent=rows?`יבוא ${n0(rows)} תנועות`:'אין תנועות לייבוא'
     }
     btn.onclick=async e=>{
-      const yrs=Object.keys(G.years).map(Number)
-      const exists=state.wEntries.filter(r=>yrs.includes(Number(r.year))).length
-      if(exists && !confirm(`קיימות כבר ${n0(exists)} רשומות לשנים ${yrs.join(', ')}.\nהן יוחלפו. להמשיך?`)) return
+      const live=G.accounts.filter(a=>!a.skip)
+      if(!live.length) return
+      // טווח ההחלפה: רק צירופי שנה × מט״ש × סיווג שקיימים בקובץ הנקלט.
+      // סיווג שאינו בקובץ — למשל חשמל כשנקלטת כרטסת האחזקה — אינו נמחק.
+      const scope=new Map()
+      live.forEach(a=>a.rows.forEach(r=>{
+        const k=r.y+'|'+(a.owner||'-')+'|'+a.category
+        if(!scope.has(k)) scope.set(k,{ y:r.y, w:a.owner||null, c:a.category }) }))
+      const sc=[...scope.values()]
+      const catsOf=c=>c==='chemicals'?['chemicals','polymer']:[c]   // פולימר אוחד עם כימיקלים
+      const hit=state.wEntries.filter(r=>sc.some(x=>Number(r.year)===x.y
+        && (r.wwtp_id||null)===x.w && catsOf(x.c).includes(r.category))).length
+      const yrs=[...new Set(sc.map(x=>x.y))].sort((a,b)=>a-b)
+      const cats=[...new Set(sc.map(x=>x.c))].map(c=>(WCAT[c]||{}).t||c)
+      if(hit && !confirm(`קיימות כבר ${n0(hit)} רשומות בשנים ${yrs.join(', ')} בסיווגים: ${cats.join(' · ')}.
+רק הן יוחלפו — שאר הסיווגים יישארו כפי שהם. להמשיך?`)) return
       e.target.disabled=true; e.target.textContent='מייבא…'
       try{
-        for(const y of yrs){ const { error } = await sb.from('wwtp_entries').delete().eq('year',y); if(error) throw error }
-        const maps=G.accounts.map(a=>({ account_code:a.code, account_name:a.name, wwtp_id:a.owner||null, category:a.category }))
+        for(const x of sc){ for(const c of catsOf(x.c)){
+          let q=sb.from('wwtp_entries').delete().eq('year',x.y).eq('category',c)
+          q = x.w ? q.eq('wwtp_id',x.w) : q.is('wwtp_id',null)
+          const { error } = await q; if(error) throw error } }
+        const dom={}
+        live.forEach(a=>{ const k=a.code+'|'+a.name; if(!dom[k]||a.sum>dom[k].sum) dom[k]=a })
+        const maps=Object.values(dom).map(a=>({ account_code:a.code, account_name:a.name, wwtp_id:a.owner||null, category:a.category }))
         const { error:me } = await sb.from('wwtp_accounts').upsert(maps,{ onConflict:'account_code,account_name' })
         if(me) throw me
         const batch='led-'+Date.now(), recs=[]
-        G.accounts.forEach(a=>a.rows.forEach(r=>recs.push({ wwtp_id:a.owner||null, category:a.category,
+        live.forEach(a=>a.rows.forEach(r=>recs.push({ wwtp_id:a.owner||null, category:a.category,
           year:r.y, month:r.m, item_name:r.det||a.name, amount:r.amt, entry_date:r.date,
           doc_ref:r.doc||null, supplier:r.sup||null, account_code:a.code, batch_id:batch })))
         for(let i=0;i<recs.length;i+=500){
           const { error } = await sb.from('wwtp_entries').insert(recs.slice(i,i+500)); if(error) throw error }
         close(); toast(`${n0(recs.length)} תנועות יובאו`)
-        await loadWwtp(); state.wYear=String(yrs[0]); viewWwtp()
+        await loadWwtp(); state.wYear=String(yrs[yrs.length-1]); viewWwtp()
       }catch(err){ e.target.disabled=false; e.target.textContent='יבוא'; toast(dbErr(err),true) }
     }
   })
