@@ -598,7 +598,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '9.4'
+const VERSION = '9.5'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -720,7 +720,7 @@ function dueDate(submitted, days){
   eom.setDate(eom.getDate()+Number(days))
   return `${eom.getFullYear()}-${String(eom.getMonth()+1).padStart(2,'0')}-${String(eom.getDate()).padStart(2,'0')}`
 }
-const BUILD = '15.12.2026'
+const BUILD = '16.12.2026'
 
 // מערך האחזקה — רמה שלישית של הסיווג
 // ששת ראשי הפרקים בגיליונות האחזקה: מים/ביוב × אחזקה/היטלים/השקעות
@@ -4750,7 +4750,7 @@ function viewWwtp(){
     if(state.wBudget.some(r=>r.wwtp_id===wid && Number(r.year)===cur+1))
       return toast(`כבר קיים תקציב לשנת ${cur+1}`,true)
     if(!confirm(`להעתיק ${n0(src.length)} סעיפים לשנת ${cur+1}?`)) return
-    const recs=src.map(r=>({ wwtp_id:wid, year:cur+1, grp:r.grp, seq:r.seq, name:r.name, monthly:r.monthly, note:r.note }))
+    const recs=src.map(r=>({ wwtp_id:wid, year:cur+1, grp:r.grp, seq:r.seq, name:r.name, monthly:r.monthly, cat:r.cat, note:r.note }))
     const { data, error } = await sb.from('wwtp_budget').insert(recs).select()
     if(error) return toast(dbErr(error),true)
     state.wBudget.push(...(data||[]))
@@ -4758,6 +4758,37 @@ function viewWwtp(){
     if(m){ const n={ wwtp_id:wid, year:cur+1, daily_flow:m.daily_flow, contingency_pct:m.contingency_pct, note:m.note }
       await sb.from('wwtp_budget_meta').upsert(n,{onConflict:'wwtp_id,year'}); state.wBudMeta.push(n) }
     state.wYear=String(cur+1); toast(`התקציב שוכפל לשנת ${cur+1}`); viewWwtp()
+  })
+  // שכפול תבנית הסעיפים למט״ש אחר — אותן שורות בדיוק, בלי סכומים
+  on('wbCopyW', ()=>{
+    const src=state.wBudget.filter(r=>r.wwtp_id===wid && Number(r.year)===cur)
+    if(!src.length) return toast('אין תקציב להעתיק',true)
+    const others=state.wwtps.filter(w=>w.id!==wid)
+    if(!others.length) return toast('אין מט״ש נוסף',true)
+    modal(`שכפול תבנית התקציב · ${esc(wName(wid))} ${cur}`, `
+      <div class="grid2">
+        <div class="field"><label>אל המט״ש</label><select id="cw_to">
+          ${others.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>שנה</label><select id="cw_y">
+          ${[cur,cur+1].map(y=>`<option value="${y}">${y}</option>`).join('')}</select></div>
+      </div>
+      <div class="hint">${n0(src.length)} סעיפים יועתקו בשמות ובסדר זהים, עם עלות חודשית 0 — למילוי לאחר מכן.</div>
+      <div class="form-actions"><button class="btn primary" id="save">שכפול</button><button class="btn" data-c>ביטול</button></div>`,
+    (ov,close)=>{
+      ov.querySelector('[data-c]').onclick=close
+      ov.querySelector('#save').onclick=async e=>{
+        const to=ov.querySelector('#cw_to').value, y=+ov.querySelector('#cw_y').value
+        const have=state.wBudget.filter(r=>r.wwtp_id===to && Number(r.year)===y).map(r=>r.name)
+        const recs=src.filter(r=>!have.includes(r.name))
+          .map(r=>({ wwtp_id:to, year:y, grp:r.grp, seq:r.seq, name:r.name, monthly:0, cat:r.cat }))
+        if(!recs.length) return toast('כל הסעיפים כבר קיימים',true)
+        e.target.disabled=true
+        const { data, error } = await sb.from('wwtp_budget').insert(recs).select()
+        if(error){ e.target.disabled=false; return toast(dbErr(error),true) }
+        state.wBudget.push(...(data||[]))
+        close(); toast(`${n0(recs.length)} סעיפים שוכפלו ל${wName(to)}`); viewWwtp()
+      }
+    })
   })
   appEl().querySelectorAll('[data-wb]').forEach(b=>b.onclick=()=>
     wBudModal(state.wBudget.find(r=>r.id===b.dataset.wb), wid, cur, viewWwtp))
@@ -5041,6 +5072,7 @@ function viewWBudget(cur){
         <div class="spacer"></div>
         ${fcBtn(state.fcW,'wbFc')}
         ${canEdit()?`<button class="btn sm" id="wbCopy">שכפול לשנה הבאה</button>
+        <button class="btn sm" id="wbCopyW">שכפול למט״ש אחר</button>
         <button class="btn sm" id="wbMeta">נתוני בסיס</button>
         <button class="btn primary sm" id="wbAdd">סעיף חדש</button>`:''}
       </div>
@@ -6678,8 +6710,9 @@ function rptCalc(y){
     let t=0
     const byCt={}
     state.rInv.forEach(iv=>{ (byCt[iv.contractor_id]=byCt[iv.contractor_id]||[]).push(iv) })
+    const ctById={}; state.rContract.forEach(c=>{ ctById[c.id]=c })
     Object.entries(byCt).forEach(([cid,rows])=>{
-      const ct=state.rContract.find(c=>c.id===cid)
+      const ct=ctById[cid]
       if(!ct || !ids.has(ct.project_id)) return
       runTrack(rows, isSA(ct)).forEach(r=>{
         if(yOf(r.date_submitted||r.date_paid)===y) t+=Number(r._cur||0)
@@ -6713,6 +6746,10 @@ function rptCalc(y){
   V[23]=mSum('sewage','levy')      +projPay('sewage','development')
   V[24]=facProj()
   V[25]=wwtpInv()+projPay(null,'regional')
+  // החלק שאינו מגיע מתשלומי הפרויקטים — ההערכה לשנה הבאה נשענת עליו בלבד,
+  // ואת חלק הפרויקטים היא לוקחת מעמודות התחזית שבטבלת הפרויקטים.
+  V._m={ 20:mSum('water','investment'), 21:mSum('sewage','investment'),
+         22:mSum('water','levy'),       23:mSum('sewage','levy'), 25:wwtpInv() }
   return V
 }
 
@@ -6733,21 +6770,23 @@ function rptSwapFc(y, fn){
 }
 function rptRowsOf(i, y){
   const out=[]
-  const add=(t,s,m,amt,fc)=>{ if(Number(amt)) out.push({ t:t||'—', s:s||'', m:m||null, amt:Number(amt), fc:!!fc }) }
+  let SRC={t:'',c:'other'}
+  const add=(t,s,m,amt,fc)=>{ if(Number(amt)) out.push({ t:t||'—', s:s||'', m:m||null, amt:Number(amt), fc:!!fc, src:SRC }) }
   const netOf=id=>(state.facilities.find(f=>f.id===id)||{}).network
-  const M=(sec,cat)=>state.maint.filter(r=>Number(r.year)===y && r.sector===sec && r.category===cat)
+  const M=(sec,cat)=>(SRC={t:'מערך אחזקה',c:'kind-dev'}) && state.maint.filter(r=>Number(r.year)===y && r.sector===sec && r.category===cat)
     .forEach(r=>add(r.item_name||r.site||'אחזקה',
       [MLOC[r.locality]||r.locality, r.contractor, r.site].filter(Boolean).join(' · '), r.month, r.amount, r._fc))
-  const F=nt=>state.fEntries.filter(r=>Number(r.year)===y && netOf(r.facility_id)===nt)
+  const F=nt=>(SRC={t:'מתקנים',c:'sec-water'}) && state.fEntries.filter(r=>Number(r.year)===y && netOf(r.facility_id)===nt)
     .forEach(r=>add(r.item_name||(FCAT[r.category]||{}).t,
       [fName(r.facility_id), r.supplier, (FCAT[r.category]||{}).t].filter(Boolean).join(' · '), r.month, r.amount, r._fc))
-  const S=cats=>state.smp.filter(r=>Number(r.year)===y && cats.includes(r.category))
+  const S=cats=>(SRC={t:'דיגומים',c:'st-planning'}) && state.smp.filter(r=>Number(r.year)===y && cats.includes(r.category))
     .forEach(r=>add(r.item_name||(SCAT[r.category]||{}).t,
       [r.supplier, (SCAT[r.category]||{}).t].filter(Boolean).join(' · '), r.month, r.amount, r._fc))
-  const W=cats=>state.wEntries.filter(r=>Number(r.year)===y && cats.includes(r.category))
+  const W=cats=>(SRC={t:'מט״שים',c:'st-execution'}) && state.wEntries.filter(r=>Number(r.year)===y && cats.includes(r.category))
     .forEach(r=>add(r.item_name||(WCAT[r.category]||{}).t,
       [wName(r.wwtp_id), r.supplier, (WCAT[r.category]||{}).t].filter(Boolean).join(' · '), r.month, r.amount, r._fc))
   const PAY=(sec,kind)=>{
+    SRC={t:'חשבון בפרויקט',c:'kind-reg'}
     const match=p=>{
       if(kind && p.project_kind!==kind) return false
       if(!sec) return true
@@ -6758,8 +6797,11 @@ function rptRowsOf(i, y){
     const pj={}; state.rProjects.filter(match).forEach(p=>pj[p.id]=p)
     const byCt={}
     state.rInv.forEach(iv=>{ (byCt[iv.contractor_id]=byCt[iv.contractor_id]||[]).push(iv) })
+    // מפתחות האובייקט הם מחרוזות ואילו המזהים מספריים — חיפוש במפה ולא בהשוואה ישירה,
+    // אחרת אף חשבון מהפרויקטים לא היה נמצא בפירוט.
+    const ctById={}; state.rContract.forEach(c=>{ ctById[c.id]=c })
     Object.entries(byCt).forEach(([cid,rows])=>{
-      const ct=state.rContract.find(c=>c.id===cid)
+      const ct=ctById[cid]
       if(!ct || !pj[ct.project_id]) return
       runTrack(rows, isSA(ct)).forEach(r=>{
         const d=r.date_submitted||r.date_paid
@@ -6774,10 +6816,11 @@ function rptRowsOf(i, y){
   else if(i===4) S(['advw']);                    else if(i===12) S(['advs'])
   else if(i===5) S(['micro','drink']);           else if(i===6)  S(['flush'])
   else if(i===26) S(['sewage'])
-  else if(i===7) state.wBills.filter(b=>Number(b.year)===y)
+  else if(i===7) (SRC={t:'רכישת מים',c:'sec-water'}) && state.wBills.filter(b=>Number(b.year)===y)
     .forEach(b=>add(`חשבון ${MONTHS[b.month-1]}`, b.bill_no||'', b.month, b.net_amount, b._fc))
   else if(i===14) W(['contractors']);            else if(i===15) W(['electricity'])
   else if(i===19){
+    SRC={t:'תקבול מענק',c:'st-done'}
     const gid={}; state.rFund.filter(f=>f.source_type==='grant').forEach(f=>gid[f.id]=f)
     state.rRec.filter(r=>gid[r.funding_id] && yOf(r.received_on)===y).forEach(r=>{
       const f=gid[r.funding_id], p=state.rProjects.find(x=>x.id===f.project_id)
@@ -6788,11 +6831,12 @@ function rptRowsOf(i, y){
   else if(i===21){ M('sewage','investment'); PAY('sewage','upgrade') }
   else if(i===22){ M('water','levy');        PAY('water','development') }
   else if(i===23){ M('sewage','levy');       PAY('sewage','development') }
-  else if(i===24) state.fCosts.filter(c=>yOf(c.cost_date)===y).forEach(c=>{
+  else if(i===24) (SRC={t:'השקעה במתקן',c:'kind-up'}) && state.fCosts.filter(c=>yOf(c.cost_date)===y).forEach(c=>{
       const pr=(state.fProjects||[]).find(p=>p.id===c.project_id)
       add(c.description||'תשלום', [pr?pr.name:'', c.doc_ref].filter(Boolean).join(' · '),
           c.cost_date?Number(String(c.cost_date).slice(5,7)):null, c.amount) })
   else if(i===25){
+    SRC={t:'השקעה במט״ש',c:'kind-up'}
     state.wCosts.filter(c=>yOf(c.cost_date)===y).forEach(c=>{
       const iv=(state.wInv||[]).find(x=>x.id===c.investment_id)
       add(c.description||'תשלום', [iv?wName(iv.wwtp_id):'', iv?iv.description:''].filter(Boolean).join(' · '),
@@ -6814,13 +6858,14 @@ function rptDetailModal(i, y, fc){
     </div>
     ${!rows.length?`<div class="empty"><p>אין תנועות שנכנסות לסעיף זה בשנת ${y}.</p></div>`:`
     <div class="tbl-wrap scrolly" style="max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px">
-      <table><thead><tr><th>חודש</th><th>פירוט</th><th>מקור</th><th>סכום</th></tr></thead>
+      <table><thead><tr><th>חודש</th><th>מקור</th><th>פירוט</th><th>שיוך</th><th>סכום</th></tr></thead>
       <tbody>${rows.map(x=>`<tr class="${x.fc?'fcrow':''}">
         <td style="font-size:12px">${x.m?MONTHS[x.m-1]:'—'}${x.fc?' <span class="tag warn sm">תחזית</span>':''}</td>
+        <td><span class="tag ${(x.src&&x.src.c)||'other'} sm">${esc((x.src&&x.src.t)||'—')}</span></td>
         <td class="pname">${esc(x.t)}</td>
         <td style="font-size:12px;color:var(--ink3)">${esc(x.s)}</td>
         <td class="money num">${ils(x.amt)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr style="background:var(--line2)"><td colspan="3" style="font-weight:700;padding:10px">סה״כ</td>
+      <tfoot><tr style="background:var(--line2)"><td colspan="4" style="font-weight:700;padding:10px">סה״כ</td>
         <td class="money num" style="padding:10px;font-weight:700">${ils(t)}</td></tr></tfoot></table></div>
     ${anyFc?`<div class="pnum" style="font-size:11px;margin-top:6px">שורות בגוון בהיר הן חודשי תחזית שהושלמו לפי השנה הקודמת</div>`:''}`}
     <div class="form-actions"><button class="btn" data-c>סגירה</button></div>`,
@@ -6849,10 +6894,92 @@ function viewReport(){
   Object.assign(state,{fcM:keep.M,fcF:keep.F,fcW:keep.W})
 
   const line=i=>state.rLines.find(l=>Number(l.plan_year)===plan && Number(l.idx)===i)||{}
+  // מענקים: היתרה לגבייה — מה שאושר בפרויקטים בניכוי התקבולים שנרשמו
+  const grantLeft=()=>{
+    const rec={}
+    state.rRec.forEach(r=>{ rec[r.funding_id]=(rec[r.funding_id]||0)+Number(r.amount||0) })
+    return state.rFund.filter(f=>f.source_type==='grant')
+      .reduce((a,f)=>a+Math.max(0, Number(f.amount||0)-(rec[f.id]||0)), 0)
+  }
+  // השקעות: התחזית שהוזנה לכל פרויקט בטבלת הפרויקטים, לשנת התוכנית
+  const pFcOf=(sec,kind)=>{
+    const match=p=>{
+      if(kind && p.project_kind!==kind) return false
+      if(!sec) return true
+      if(p.sector===sec) return true
+      if(p.sector==='both' && p.eng_code) return /^water/.test(p.eng_code) ? sec==='water' : sec==='sewage'
+      return false
+    }
+    return state.rProjects.filter(match).reduce((a,p)=>{
+      const o=p.year_split_override
+      return a + (o && o[plan]!=null ? Number(o[plan]) : 0) }, 0)
+  }
+  const PFC={ 20:()=>pFcOf('water','upgrade'),      21:()=>pFcOf('sewage','upgrade'),
+              22:()=>pFcOf('water','development'),  23:()=>pFcOf('sewage','development'),
+              25:()=>pFcOf(null,'regional') }
+  const estSrc=i=> i===19 ? 'יתרה לגבייה' : (PFC[i] ? 'תחזית הפרויקטים' : '')
   const est=i=>{ const l=line(i)
     if(l.est_manual!=null && l.est_manual!=='') return Number(l.est_manual)
+    if(i===19){ const v=grantLeft(); return v||null }
+    if(PFC[i]){ const v=((Vfc._m&&Vfc._m[i])||0)*(1+growth/100)+PFC[i](); return v||null }
     const base=Vfc[i]
     return base ? base*(1+growth/100) : null }
+  const estWhy=i=>{
+    if(i===19) return `יתרת המענקים לגבייה — מה שאושר בפרויקטים בניכוי התקבולים שנרשמו`
+    if(PFC[i]) return `תחזית הפרויקטים לשנת ${plan} בתוספת האחזקה של ${cur} עם גידול ${growth}%`
+    return `צפי ${cur} בתוספת ${growth}%`
+  }
+  // הרכב ההערכה — מאיזה נתון היא נבנתה, שורה אחר שורה
+  const estDetail=i=>{
+    const r=RPT.find(x=>x.i===i)||{it:''}
+    const row=(a,b,c)=>`<tr><td><div class="pname">${a}</div></td>
+      <td style="font-size:12px;color:var(--ink3)">${b||''}</td><td class="money num">${ils(c)}</td></tr>`
+    let rows='', tot=0, head=''
+    if(i===19){
+      head=`<span class="tag st-done">יתרה לגבייה</span> מענקים שאושרו בפרויקטים, בניכוי התקבולים שנרשמו`
+      const rec={}
+      state.rRec.forEach(x=>{ rec[x.funding_id]=(rec[x.funding_id]||0)+Number(x.amount||0) })
+      state.rFund.filter(f=>f.source_type==='grant')
+        .map(f=>({ f, left:Math.max(0, Number(f.amount||0)-(rec[f.id]||0)) }))
+        .filter(x=>x.left>0).sort((a,b)=>b.left-a.left)
+        .forEach(({f,left})=>{ const pr=state.rProjects.find(x=>x.id===f.project_id)
+          tot+=left
+          rows+=row(pr?pr.name:(f.name||'מענק'),
+            `${f.name||''} · אושר ${ils(f.amount)} · התקבל ${ils(rec[f.id]||0)}`, left) })
+    } else if(PFC[i]){
+      head=`<span class="tag kind-reg">תחזית הפרויקטים</span> הסכומים שהוזנו בעמודות התחזית בטבלת הפרויקטים, בתוספת האחזקה`
+      const sec = i===20||i===22 ? 'water' : (i===25 ? null : 'sewage')
+      const kind = i===25 ? 'regional' : (i===20||i===21 ? 'upgrade' : 'development')
+      const match=p=>{
+        if(kind && p.project_kind!==kind) return false
+        if(!sec) return true
+        if(p.sector===sec) return true
+        if(p.sector==='both' && p.eng_code) return /^water/.test(p.eng_code) ? sec==='water' : sec==='sewage'
+        return false
+      }
+      state.rProjects.filter(match).forEach(p=>{
+        const o=p.year_split_override, v=o&&o[plan]!=null?Number(o[plan]):0
+        if(!v) return; tot+=v
+        rows+=row(p.name, [p.eng_code, p.locality].filter(Boolean).join(' · '), v) })
+      const mb=(Vfc._m&&Vfc._m[i])||0
+      if(mb){ const v=mb*(1+growth/100); tot+=v
+        rows+=row('אחזקה שוטפת · צפי ' + cur + ' בתוספת ' + growth + '%', ils(mb) + ' בשנת ' + cur, v) }
+    } else {
+      head=`הערכה לפי גידול של ${growth}% על צפי ${cur}`
+      const b=Vfc[i]||0; tot=b*(1+growth/100)
+      rows=row(`צפי ${cur}`, '', b) + row(`תוספת ${growth}%`, '', tot-b)
+    }
+    modal(`הרכב ההערכה · סעיף ${i} · ${r.it} · ${plan}`, `
+      <div class="banner info">${head}</div>
+      ${rows?`<div class="tbl" style="margin-top:12px"><table>
+        <thead><tr><th>מקור</th><th>פירוט</th><th>סכום</th></tr></thead>
+        <tbody>${rows}</tbody>
+        <tfoot><tr style="background:var(--line2)"><td colspan="2" style="font-weight:700;padding:10px">סה״כ ההערכה</td>
+          <td class="money num" style="font-weight:700">${ils(tot)}</td></tr></tfoot></table></div>`
+        :'<div class="empty" style="padding:22px"><p style="margin:0">אין נתונים שמרכיבים את ההערכה.</p></div>'}
+      <div class="form-actions"><button class="btn" data-c>סגירה</button></div>`,
+    (ov,close)=>{ ov.querySelector('[data-c]').onclick=close })
+  }
   const K=v=>v==null?'<span class="pnum">—</span>':ils(v)
   const gap=(a,b)=>(!a||!b)?'<span class="pnum">—</span>'
     : `<b style="color:${Math.abs(a-b)/b>0.05?'var(--danger)':'var(--ok)'}">${a>b?'+':''}${((a-b)/b*100).toFixed(0)}%</b>`
@@ -6897,7 +7024,9 @@ function viewReport(){
           <td class="money num">${r.src&&Vfc[r.i]?`<button class="linkcell" data-rd="${r.i}" data-ry="${cur}" data-rf="1">${K(Vfc[r.i])}</button>`:(r.src?K(Vfc[r.i]):'<span class="pnum">—</span>')}</td>
           <td class="money num" style="font-weight:700">
             <button class="linkcell" data-e="${r.i}">${est(r.i)!=null?ils(est(r.i)):'הזנה'}</button>
-            ${l.est_manual!=null&&l.est_manual!==''?'<div class="pnum" style="font-size:10px">ידני</div>':''}</td>
+            ${l.est_manual!=null&&l.est_manual!==''?'<div class="pnum" style="font-size:10px">ידני</div>'
+              :(est(r.i)!=null?`<div style="font-size:10px"><button class="linkcell pnum" data-es="${r.i}"
+                 style="font-size:10px">${estSrc(r.i)||`+${growth}% על ${cur}`}</button></div>`:'')}</td>
           <td style="font-size:11px;color:var(--ink3)">${r.src||'<span class="pnum">נתון כספים</span>'}</td>
         </tr>`}).join('')}</tbody>
         <tfoot>
@@ -6921,17 +7050,18 @@ function viewReport(){
   on('rGrow',e=>{ state.rptGrowth=e.target.value; viewReport() },'onchange')
   on('rLoad', ()=>rptImportModal(plan))
   on('rXls',  ()=>rptExport(plan, Vp2, Vp1, Vfc, est))
-  appEl().querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>rptLineModal(plan, +b.dataset.e, Vfc, growth))
+  appEl().querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>
+    rptLineModal(plan, +b.dataset.e, est(+b.dataset.e), estWhy(+b.dataset.e)))
+  appEl().querySelectorAll('[data-es]').forEach(b=>b.onclick=()=>estDetail(+b.dataset.es))
   appEl().querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>rptDetailModal(+b.dataset.rd, +b.dataset.ry, b.dataset.rf==='1'))
 }
 
-function rptLineModal(plan, idx, Vfc, growth){
+function rptLineModal(plan, idx, auto, why){
   const r=RPT.find(x=>x.i===idx)
   const l=state.rLines.find(x=>Number(x.plan_year)===plan && Number(x.idx)===idx)||{}
-  const auto=Vfc[idx]?Vfc[idx]*(1+growth/100):null
   modal(`סעיף ${idx} · ${r.it}`, `
     <div class="banner info">${r.ch}${r.src?` · מחושב מ: ${r.src}`:' · סעיף שאינו מחושב מהמערכת'}</div>
-    ${auto?`<div class="pnum" style="margin:10px 0;font-size:12px">החישוב האוטומטי: ${ils(auto)} — צפי ${plan-1} בתוספת ${growth}%</div>`:''}
+    ${auto?`<div class="pnum" style="margin:10px 0;font-size:12px">החישוב האוטומטי: ${ils(auto)} — ${why||''}</div>`:''}
     <div class="grid2">
       <div class="field"><label>דוח כספי ${plan-3}</label><input id="r_p2" type="number" step="0.01" value="${l.fin_prev2??''}"></div>
       <div class="field"><label>דוח כספי ${plan-2}</label><input id="r_p1" type="number" step="0.01" value="${l.fin_prev1??''}"></div>
