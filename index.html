@@ -598,7 +598,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '9.6'
+const VERSION = '9.8'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -2318,19 +2318,26 @@ function splitModal(){
   const yrs=s.rows.map(r=>r.year)
   const extra=[Math.max(...yrs)+1]
   const all=[...yrs, ...extra]
+  const sibs=state.siblings||[]
+  const gname=(state.groups||[]).find(g=>g.id===state.project.group_id)?.name||''
   modal('פריסה ידנית של היתרה', `
-    <div class="banner info">מה ששולם בפועל נקבע מהחשבונות ואינו ניתן לעריכה. כאן מזינים את פריסת <b>היתרה</b> לשנים.</div>
+    <div class="banner info">מה ששולם בפועל נקבע מהחשבונות ואינו ניתן לעריכה. כאן מזינים את פריסת <b>היתרה שטרם בוצעה</b> לשנים, ${ils(s.remaining)}. האחוזים בטור האחרון הם מתוך היתרה הזו.</div>
     <div class="tbl-wrap"><table>
-      <thead><tr><th>שנה</th><th>שולם</th><th>צפי לביצוע</th></tr></thead>
+      <thead><tr><th>שנה</th><th>שולם</th><th>צפי לביצוע</th><th style="width:72px">אחוז</th></tr></thead>
       <tbody>${all.map(y=>{
         const r=s.rows.find(x=>x.year===y)
         return `<tr>
           <td class="pname num">${y}</td>
           <td class="money num" style="color:var(--ink3)">${r&&r.paid?ils(r.paid):'—'}</td>
           <td><input type="number" step="0.01" data-y="${y}" value="${r&&r.future?Math.round(r.future):''}" style="width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px"></td>
+          <td class="num" data-pc="${y}" style="text-align:center;color:var(--ink2)">—</td>
         </tr>`}).join('')}</tbody>
     </table></div>
     <div class="banner warn" id="splitSum" style="margin:14px 0 0"></div>
+    ${sibs.length?`<label class="pick" style="margin-top:12px"><input type="checkbox" id="splitAll">
+      <div style="flex:1"><b>להחיל את אותם אחוזים על כל המקבץ${gname?` · ${esc(gname)}`:''}</b>
+        <div class="pnum">${sibs.length} פרויקטים נוספים — כל אחד לפי היתרה שלו, לא לפי הסכומים כאן:
+        ${sibs.map(x=>esc(x.name)).join(' · ')}</div></div></label>`:''}
     <div class="form-actions"><button class="btn primary" id="save">שמירה</button><button class="btn" data-c>ביטול</button></div>`,
   (ov,close)=>{
     ov.querySelector('[data-c]').onclick=close
@@ -2339,18 +2346,68 @@ function splitModal(){
       const t=[...ov.querySelectorAll('[data-y]')].reduce((a,i)=>a+(num(i.value)||0),0)
       const d=s.remaining-t
       sum.className = Math.abs(d)<1 ? 'banner info' : 'banner warn'
-      sum.innerHTML = `סך הפריסה ${ils(t)} · יתרה לביצוע ${ils(s.remaining)}` + (Math.abs(d)<1?' · תואם' : ` · הפרש ${ils(Math.abs(d))}`)
+      sum.innerHTML = `סך הפריסה ${ils(t)} · יתרה לביצוע ${ils(s.remaining)}` + (Math.abs(d)<1?' · תואם' : ` · הפרש ${ils(Math.abs(d))}`) + ` · <b id="splitPct"></b>`
+      // האחוז הוא תמיד מתוך היתרה שטרם בוצעה — לא מתוך עלות הפרויקט ולא מסך מה שהוקלד
+      ov.querySelectorAll('[data-y]').forEach(i=>{
+        const cell=ov.querySelector(`[data-pc="${i.dataset.y}"]`); if(!cell) return
+        const v=num(i.value)||0
+        cell.textContent = (s.remaining>0&&v) ? Math.round(v/s.remaining*100)+'%' : '—'
+      })
+      const tp=ov.querySelector('#splitPct')
+      if(tp) tp.textContent = s.remaining>0 ? `נפרסו ${Math.round(t/s.remaining*100)}% מהיתרה` : ''
     }
     ov.querySelectorAll('[data-y]').forEach(i=>i.oninput=draw); draw()
     ov.querySelector('#save').onclick=async e=>{
-      const o={}
-      ov.querySelectorAll('[data-y]').forEach(i=>{ const v=num(i.value); if(v) o[i.dataset.y]=v })
+      const o={}; let tot=0
+      ov.querySelectorAll('[data-y]').forEach(i=>{ const v=num(i.value); if(v){ o[i.dataset.y]=v; tot+=v } })
+      const all=ov.querySelector('#splitAll')
       e.target.disabled=true; e.target.textContent='שומר…'
       const { error } = await sb.from('projects').update({year_split_override:o}).eq('id',state.project.id)
       if(error){ e.target.disabled=false; e.target.textContent='שמירה'; return toast(dbErr(error),true) }
-      close(); toast('הפריסה נשמרה'); await refresh()
+      let n=0
+      if(all && all.checked && tot>0){
+        e.target.textContent='מחיל על המקבץ…'
+        // כל שנה כאחוז מהיתרה של הפרויקט הזה, ואותו אחוז יוחל על היתרה של כל אחד במקבץ
+        const base = s.remaining>0 ? s.remaining : tot
+        const ratios={}; Object.entries(o).forEach(([y,v])=>ratios[y]=v/base)
+        try{ n=await applySplitToSiblings(ratios) }
+        catch(err){ close(); toast('הפריסה נשמרה, אך ההחלה על המקבץ נכשלה: '+dbErr(err),true); return await refresh() }
+      }
+      close(); toast(n?`הפריסה נשמרה והוחלה על עוד ${n} פרויקטים במקבץ`:'הפריסה נשמרה'); await refresh()
     }
   })
+}
+
+/* החלת אותה פריסה על שאר הפרויקטים במקבץ.
+   לא מעתיקים סכומים אלא אחוזים: כל פרויקט נפרס לפי היתרה שלו עצמו. */
+async function applySplitToSiblings(ratios){
+  const sibs=state.siblings||[]
+  if(!sibs.length) return 0
+  const partyIds=sibs.flatMap(x=>(x._parties||[]).map(y=>y.id))
+  let invs=[]
+  if(partyIds.length){
+    const { data, error } = await sb.from('invoices')
+      .select('contractor_id,approved_amount,amount_without_tax').in('contractor_id',partyIds)
+    if(error) throw error
+    invs=data||[]
+  }
+  // החשבונות מצטברים — המצטבר הגבוה הוא מה שאושר עד כה לאותו גורם
+  const top={}
+  invs.forEach(r=>{ const v=Number(r.approved_amount ?? r.amount_without_tax ?? 0)
+    if(v>(top[r.contractor_id]||0)) top[r.contractor_id]=v })
+  let n=0
+  for(const sib of sibs){
+    const paid=(sib._parties||[]).reduce((a,x)=>a+(top[x.id]||0),0)*(1+VAT)
+    const rem=Math.max(0, Number((sib._c&&sib._c.planned)||0)-paid)
+    if(rem<=0) continue
+    const o={}
+    Object.entries(ratios).forEach(([y,r])=>{ const v=Math.round(rem*r); if(v) o[y]=v })
+    if(!Object.keys(o).length) continue
+    const { error } = await sb.from('projects').update({year_split_override:o}).eq('id',sib.id)
+    if(error) throw error
+    n++
+  }
+  return n
 }
 
 async function resetSplit(){
