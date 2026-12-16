@@ -598,7 +598,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '9.5'
+const VERSION = '9.6'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -1212,13 +1212,18 @@ function hasDiscount(pt){ return Number(pt.discount_base||0) && (Number(pt.disco
 
 // הבסיס לחישוב האחוזים: עד בחירת קבלן — האומדן. לאחר הזכייה — ערך החוזה בפועל.
 function baseInfo(parties, project){
-  const c = parties.find(p=>p.is_base) || parties.find(p=>p.type==='contractor')
-  const contract = c ? Number(c.contract_value||0) : 0
+  // פרויקט עשוי להתבצע בכמה שלבים, לכל שלב קבלן זוכה משלו. הבסיס לחישוב
+  // האחוזים הוא סכום הזכיות של כולם — כך שכל נותני השירות נגזרים מעלות הביצוע כולה.
+  const marked = parties.filter(p=>p.is_base)
+  const list = marked.length ? marked
+    : parties.filter(p=>p.type==='contractor' && Number(p.contract_value||0))
+  const contract = list.reduce((a,p)=>a+Number(p.contract_value||0), 0)
   const est = Number(project?.estimate||0)
   return contract
-    ? { value:contract, source:'contract', estimate:est, party:c }
-    : { value:est,      source:'estimate', estimate:est, party:c||null }
+    ? { value:contract, source:'contract', estimate:est, party:list[0], parties:list }
+    : { value:est,      source:'estimate', estimate:est, party:list[0]||null, parties:list }
 }
+const isBaseParty = (pt, bi) => !!pt && ((bi&&bi.parties)||[]).some(x=>x.id===pt.id)
 function effContract(pt, base){
   if(pt.is_base) return Number(pt.contract_value||0)
   const pct = Number(pt.pct_of_base ?? pt.percentage ?? 0)
@@ -1308,7 +1313,7 @@ function projectFinance(){
     const f = partyFinance(pt)
     lines.push({ pt, name:pt.name, role:PARTY[pt.type]||pt.type, value:f.contract,
                  pct: bi.value?(f.contract/bi.value)*100:0, f,
-                 isBase: !!(bi.party && bi.party.id===pt.id) })
+                 isBase: isBaseParty(pt, bi) })
   })
   // הקבלן ראשון — הסכום הגדול שממנו נגזרים האחרים
   lines.sort((a,b)=>(b.isBase?1:0)-(a.isBase?1:0)||(b.virtual?1:0)-(a.virtual?1:0)||b.value-a.value)
@@ -1935,7 +1940,7 @@ function viewProject(){
       : `<div class="card-b" style="display:flex;flex-direction:column;gap:16px">${
           // הקבלן הזוכה תמיד ראשון — ממנו נגזרים כל היתר
           [...state.parties].sort((a,b)=>{
-            const rank=x=>(f.bi.party&&f.bi.party.id===x.id)?0:(x.type==='contractor'?1:2)
+            const rank=x=>isBaseParty(x, f.bi)?0:(x.type==='contractor'?1:2)
             return rank(a)-rank(b) || effContract(b,f.base)-effContract(a,f.base)
           }).map(pt=>partyBlock(pt,f)).join('')}</div>`}
     </div>
@@ -2030,7 +2035,7 @@ function deleteProjectModal(){
 function duplicateModal(){
   const p=state.project
   const bi=baseInfo(state.parties, state.project)
-  const nonBase=state.parties.filter(x=>!(bi.party&&bi.party.id===x.id))
+  const nonBase=state.parties.filter(x=>!isBaseParty(x, bi))
   const flip = p.sector==='water' ? 'sewage' : (p.sector==='sewage'?'water':p.sector)
   // הקוד ההנדסי מתהפך יחד עם התחום — פרויקט מים משוכפל לפרויקט ביוב מקביל
   const ENG_FLIP = { water_lines:'sewage_lines', sewage_lines:'water_lines',
@@ -2070,7 +2075,7 @@ function duplicateModal(){
       <label class="pick"><input type="checkbox" id="q_parties" checked>
         <div style="flex:1"><b>גורמים</b><div class="pnum">${nonBase.length?nonBase.map(x=>esc(x.name)).join(' · '):'אין גורמים להעתקה'}</div></div></label>
       ${bi.party?`<label class="pick"><input type="checkbox" id="q_base">
-        <div style="flex:1"><b>הקבלן הזוכה</b><div class="pnum">${esc(bi.party.name)} · סכום הזכייה יידרש עדכון</div></div></label>`:''}
+        <div style="flex:1"><b>${(bi.parties||[]).length>1?'הקבלנים הזוכים':'הקבלן הזוכה'}</b><div class="pnum">${(bi.parties||[]).map(x=>esc(x.name)).join(' · ')} · סכומי הזכייה יידרשו עדכון</div></div></label>`:''}
       <label class="pick"><input type="checkbox" id="q_fund">
         <div style="flex:1"><b>מקורות מימון</b><div class="pnum">${state.funding.length?`${state.funding.length} מקורות`:'אין מקורות'}</div></div></label>
       <label class="pick"><input type="checkbox" id="q_group" ${p.group_id?'checked':''}>
@@ -2137,15 +2142,14 @@ function duplicateModal(){
           })
           const { error:pe } = await sb.from('contractors').insert(recs); if(pe) throw pe
         }
-        if(withBase && bi.party){
-          const b=bi.party
-          const { error:be } = await sb.from('contractors').insert([{
+        if(withBase && (bi.parties||[]).length){
+          const { error:be } = await sb.from('contractors').insert((bi.parties||[]).map(b=>({
             project_id:np.id, type:b.type, name:b.name, contact_info:b.contact_info||null,
             email:b.email||null, payment_terms:b.payment_terms ?? null,
-            vendor_id:b.vendor_id ?? null, retention_pct:b.retention_pct ?? null,
+            vendor_id:b.vendor_id ?? null, retention_pct:b.retention_pct ?? null, stage:b.stage||null,
             is_base:true, pct_of_base:null, percentage:null, percentage_or_fixed:'fixed',
             discount_base:null, discount_framework:b.discount_framework, discount_extra:b.discount_extra,
-            contract_value:null }])
+            contract_value:null })))
           if(be) throw be
         }
         if(ov.querySelector('#q_fund').checked && state.funding.length){
@@ -7519,10 +7523,11 @@ async function exportPlan(){
 
     const rows=list.map((p,i)=>{
       const parties=byProj[p.id]||[]
-      const b=parties.find(x=>x.is_base)||parties.find(x=>x.type==='contractor')
-      const execCost=b?Number(b.contract_value||0):Number(p.estimate||0)
+      const bl=parties.filter(x=>x.is_base && Number(x.contract_value||0))
+      const bset=bl.length?bl:parties.filter(x=>x.type==='contractor' && Number(x.contract_value||0))
+      const execCost=bset.length?bset.reduce((a,x)=>a+Number(x.contract_value||0),0):Number(p.estimate||0)
       const ancPct=Number(p.ancillary_pct??15)
-      const ancActual=parties.filter(x=>x!==b).reduce((s,x)=>{
+      const ancActual=parties.filter(x=>!bset.includes(x)).reduce((s,x)=>{
         const pc=Number(x.pct_of_base??x.percentage??0)
         return s+(pc?execCost*pc/100:Number(x.contract_value||0))},0)
       const anc = ancActual>0?ancActual:ancAmountOf(execCost, ancPct)
@@ -7671,7 +7676,7 @@ function allocations(){
 
   const rows=state.parties.map((pt,i)=>{
     const p=Number(pt.pct_of_base ?? pt.percentage ?? 0)
-    const isBase=!!(bi.party && bi.party.id===pt.id)
+    const isBase=isBaseParty(pt, bi)
     const fixed=Number(pt.contract_value||0)
     return { pt, isBase, pct:p, color:PIE[i%PIE.length],
       name:pt.name, role:PARTY[pt.type]||pt.type,
@@ -7696,27 +7701,35 @@ function allocations(){
 // פירוט זכיית הקבלן הראשי — אומדן המתכנן, ההנחות והמחיר שנקבע
 function winDetail(){
   const bi=baseInfo(state.parties, state.project)
-  const b=bi.party
-  if(!b || bi.source!=='contract') return ''
-  const c=discountCalc(b.discount_base, b.discount_framework, b.discount_extra)
-  const val=Number(b.contract_value||0)
-  if(!c.base) return `<div class="winline"><span>${esc(b.name)}</span>
-    <span>סכום הזכייה <b class="num">${ils(val)}</b></span>
-    <span style="color:var(--ink3)">לא הוזן אומדן מתכנן</span></div>`
-  return `<div class="winline">
-    <span>${esc(b.name)}</span>
-    <span>אומדן מתכנן <b class="num">${ils(c.base)}</b></span>
-    <span>הנחה <b class="num">${c.d1?c.d1+'%':'—'}</b></span>
-    <span>הנחה נוספת <b class="num">${c.d2?c.d2+'%':'—'}</b></span>
-    <span>מחיר לאחר הנחה <b class="num" style="color:var(--brand-dk)">${ils(c.after2)}</b></span>
-  </div>`
+  if(bi.source!=='contract') return ''
+  const many=(bi.parties||[]).length>1
+  const line=b=>{
+    const c=discountCalc(b.discount_base, b.discount_framework, b.discount_extra)
+    const nm=esc(b.name)+(b.stage?` <span class="tag other sm">${esc(b.stage)}</span>`:'')
+    if(!c.base) return `<div class="winline"><span>${nm}</span>
+      <span>סכום הזכייה <b class="num">${ils(Number(b.contract_value||0))}</b></span>
+      <span style="color:var(--ink3)">לא הוזן אומדן מתכנן</span></div>`
+    return `<div class="winline">
+      <span>${nm}</span>
+      <span>אומדן מתכנן <b class="num">${ils(c.base)}</b></span>
+      <span>הנחה <b class="num">${c.d1?c.d1+'%':'—'}</b></span>
+      <span>הנחה נוספת <b class="num">${c.d2?c.d2+'%':'—'}</b></span>
+      <span>מחיר לאחר הנחה <b class="num" style="color:var(--brand-dk)">${ils(c.after2)}</b></span>
+    </div>`
+  }
+  return (bi.parties||[]).map(line).join('') + (many?`<div class="winline">
+    <span style="font-weight:700">סך הזכיות · ${(bi.parties||[]).length} קבלנים</span>
+    <span style="flex:1"></span>
+    <span>עלות ביצוע <b class="num" style="color:var(--brand-dk)">${ils(bi.value)}</b></span>
+  </div>`:'')
 }
 
 // דף מרוכז להדפסה — פרטי הפרויקט, פירוט הזכייה והסכומים המתוכננים
 function printWinSheet(){
   const p=state.project, f=projectFinance(), A=allocations()
   const bi=baseInfo(state.parties, state.project), b=bi.party
-  const c=b?discountCalc(b.discount_base,b.discount_framework,b.discount_extra):null
+  const wins=(bi.source==='contract'?(bi.parties||[]):[])
+    .map(x=>({ pt:x, c:discountCalc(x.discount_base,x.discount_framework,x.discount_extra) }))
   const rows=A.rows.filter(r=>r.post>0||r.pre>0)
   const net=rows.reduce((s,r)=>s+(A.hasWin?r.post:r.pre),0)
   const frame=Number(f.frame||0), tot=net*(1+VAT)
@@ -7764,14 +7777,17 @@ function printWinSheet(){
   <table class="meta">${meta.map(([k,v])=>`<tr><td>${k}</td><td>${esc(String(v))}</td></tr>`).join('')}</table>
 
   <h2>פירוט הזכייה</h2>
-  ${b&&c&&c.base?`<table class="win">
-    <tr><td>הקבלן הזוכה</td><td>${esc(b.name)}</td></tr>
-    <tr><td>אומדן המתכנן / כתב כמויות</td><td class="n">${ils2(c.base)}</td></tr>
+  ${wins.length?wins.map(({pt,c})=>`<table class="win">
+    <tr><td>הקבלן הזוכה${pt.stage?` · ${esc(pt.stage)}`:''}</td><td>${esc(pt.name)}</td></tr>
+    ${c.base?`<tr><td>אומדן המתכנן / כתב כמויות</td><td class="n">${ils2(c.base)}</td></tr>
     <tr><td>הנחת חוזה מסגרת</td><td class="n">${c.d1?c.d1+'%':'—'}</td></tr>
     <tr><td>הנחה נוספת</td><td class="n">${c.d2?c.d2+'%':'—'}</td></tr>
     ${(c.d1&&c.d2)?`<tr><td>הנחה מצטברת אפקטיבית</td><td class="n">${c.effective.toFixed(2)}%</td></tr>`:''}
-    <tr class="sum"><td>מחיר לאחר הנחה · ללא מע״מ</td><td class="n">${ils2(c.after2)}</td></tr>
-  </table>`:`<div class="sub">טרם נקבע קבלן זוכה עם אומדן מתכנן.</div>`}
+    <tr class="sum"><td>מחיר לאחר הנחה · ללא מע״מ</td><td class="n">${ils2(c.after2)}</td></tr>`
+    :`<tr class="sum"><td>סכום הזכייה · ללא מע״מ</td><td class="n">${ils2(Number(pt.contract_value||0))}</td></tr>`}
+  </table>`).join('')+(wins.length>1?`<table class="win"><tr class="sum">
+    <td>סך הזכיות · ${wins.length} קבלנים · ללא מע״מ</td><td class="n">${ils2(bi.value)}</td></tr></table>`:'')
+    :`<div class="sub">טרם נקבע קבלן זוכה.</div>`}
 
   <h2>גורמים וסכומים מתוכננים</h2>
   <table>
@@ -8112,7 +8128,7 @@ function partyBlock(pt, pf){
     <div style="padding:13px 15px;background:${isBase?'#F2F6F7':'#FAFCFC'};border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <span class="tag ${pt.type}">${PARTY[pt.type]||pt.type}</span>
       <div>
-        <div style="font-weight:700">${esc(pt.name)}${isBase?' <span class="tag other sm">בסיס · סכום זכייה</span>':''}${isSA(pt)?' <span class="tag surveyor sm">חשבונות נפרדים</span>':''}</div>
+        <div style="font-weight:700">${esc(pt.name)}${pt.stage?` <span class="tag kind-dev sm">${esc(pt.stage)}</span>`:''}${isBase?' <span class="tag other sm">בסיס · סכום זכייה</span>':''}${isSA(pt)?' <span class="tag surveyor sm">חשבונות נפרדים</span>':''}</div>
         ${pt.contact_info?`<div class="pnum">${esc(pt.contact_info)}</div>`:''}
       </div>
       <div style="flex:1"></div>
@@ -8918,6 +8934,9 @@ function partyModal(pt=null){
       <div class="field"><label>תפקיד</label><select id="g_type">${Object.entries(PARTY).map(([k,t])=>`<option value="${k}" ${(v.type||(hasBase?'inspector':'designer'))===k?'selected':''}>${t}</option>`).join('')}</select></div>
       <div class="field"><label>שם</label><input id="g_name" value="${esc(v.name||'')}"></div>
     </div>
+    <div class="field" style="margin-top:14px"><label>שלב / מקטע
+      <span class="hint">לפרויקט המתבצע בשלבים — לדוגמה שלב א׳ · לכל שלב קבלן זוכה וסכום משלו</span></label>
+      <input id="g_stage" value="${esc(v.stage||'')}" placeholder="אופציונלי"></div>
     <div class="grid3" style="margin-top:14px">
       <div class="field"><label>איש קשר / טלפון</label><input id="g_contact" value="${esc(v.contact_info||'')}"></div>
       <div class="field"><label>מייל <span class="hint">לשליחת הודעות</span></label><input id="g_email" type="email" value="${esc(v.email||'')}"></div>
@@ -8942,7 +8961,7 @@ function partyModal(pt=null){
     <div class="field" style="margin-top:16px">
       <label>אופן קביעת ערך החוזה</label>
       <div class="radio-row" id="modes">
-        <label data-m="base"><input type="radio" name="mode" value="base" ${mode==='base'?'checked':''} ${hasBase&&!isBase?'disabled':''}>קבלן זוכה · סכום הזכייה</label>
+        <label data-m="base"><input type="radio" name="mode" value="base" ${mode==='base'?'checked':''}>קבלן זוכה · סכום הזכייה</label>
         <label data-m="pct"><input type="radio" name="mode" value="pct" ${mode==='pct'?'checked':''}>אחוז מעלות הביצוע</label>
         <label data-m="fixed"><input type="radio" name="mode" value="fixed" ${mode==='fixed'?'checked':''}>סכום קבוע</label>
       </div>
@@ -9080,6 +9099,7 @@ function partyModal(pt=null){
           billing_mode: ov.querySelector('#g_bill').value,
           contract_doc_path: conPath,
           email: ov.querySelector('#g_email').value.trim()||null,
+          stage: ov.querySelector('#g_stage').value.trim()||null,
           is_base:m==='base', pct_of_base:pv, percentage:pv,
           percentage_or_fixed: m==='pct'?'percentage':'fixed',
           discount_base:      m==='base'?num(dbase.value):null,
@@ -9708,12 +9728,15 @@ function invDelta(ptId, inv){
 async function delParty(id){
   const pt=state.parties.find(x=>x.id===id)
   const bi=baseInfo(state.parties, state.project)
-  const isBase = !!(bi.party && bi.party.id===id)
+  const isBase = isBaseParty(pt, bi)
+  const others = ((bi.parties||[]).filter(x=>x.id!==id)).length
   const n=state.invoices.filter(i=>i.contractor_id===id).length
   const dep=isBase?state.parties.filter(x=>x.id!==id&&Number(x.pct_of_base??x.percentage)).length:0
   let msg=`למחוק את ${pt.name}?`
   if(n) msg+=`\nיימחקו גם ${n} חשבונות.`
-  if(dep) msg+=`\nזהו הקבלן הזוכה — הבסיס יחזור לאומדן ו-${dep} גורמים יחושבו מחדש לפיו.`
+  if(dep) msg+= others
+    ? `\nזהו אחד הקבלנים הזוכים — הבסיס יקטן בהתאם ו-${dep} גורמים יחושבו מחדש.`
+    : `\nזהו הקבלן הזוכה היחיד — הבסיס יחזור לאומדן ו-${dep} גורמים יחושבו מחדש לפיו.`
   if(!confirm(msg)) return
   const {error}=await sb.from('contractors').delete().eq('id',id)
   if(error) return toast(dbErr(error),true)
