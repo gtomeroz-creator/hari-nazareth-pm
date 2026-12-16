@@ -598,7 +598,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '9.8'
+const VERSION = '9.9'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -1472,6 +1472,9 @@ function viewList(){
   const rYears=[...new Set([...years, nowY, nowY+1, RY])].sort((a,b)=>b-a)
   const subTo=p=>Object.entries((p._c&&p._c.byYear)||{}).reduce((s,[y,v])=>s+(Number(y)<=RY?Number(v):0),0)
   const subIn=p=>Number(((p._c&&p._c.byYear)||{})[RY]||0)
+  // כל מה שהוגש עד היום, לכל השנים — ממנו נגזרת היתרה שטרם בוצעה
+  const subAll=p=>Object.values((p._c&&p._c.byYear)||{}).reduce((a,v)=>a+Number(v||0),0)
+  const remOf=p=>Math.max(0, Number((p._c&&p._c.planned)||0)-subAll(p))
   const ovOf=(p,y)=>{ const o=p.year_split_override; return o&&o[y]!=null?Number(o[y]):null }
 
   // מפתח קיבוץ: מקבץ מוגדר, ואם אין — השם לאחר ניקוי מילות תחום ומפרידים.
@@ -1620,6 +1623,7 @@ function viewList(){
             const over=frame && c.planned>frame
             const cum=subTo(p), inY=subIn(p)
             const prog = c.planned ? (cum/c.planned)*100 : 0
+            const rem = remOf(p)
             return `<tr class="${state.cleaning?'':'click'} row-${p.status||'planning'} ${gcls(i)}" data-id="${p.id}">
               ${state.cleaning?`<td><input type="checkbox" data-del="${p.id}" style="width:16px;height:16px"></td>`:''}
               <td><div class="pname">${esc(p.name)}</div><div class="pnum" title="מפתח קיבוץ: ${esc(gkey(p).slice(1))}">${esc(p.project_number||'')} · ${c.parties} גורמים</div></td>
@@ -1637,7 +1641,7 @@ function viewList(){
                 return `<td class="money num">${canEdit()
                   ?`<button class="linkcell" data-fc="${p.id}" data-fy="${fy}">${v?ils(v):'הזנה'}</button>`
                   :(v?ils(v):'<span class="pnum">—</span>')}
-                  ${v&&c.planned?`<div class="pnum" style="font-size:11px">${(v/c.planned*100).toFixed(0)}% מהאומדן</div>`:''}</td>`}).join('')}
+                  ${v&&rem?`<div class="pnum" style="font-size:11px">${(v/rem*100).toFixed(0)}% מהיתרה</div>`:''}</td>`}).join('')}
               <td class="act">${state.cleaning?'':'<button class="btn sm">פתיחה</button>'}</td>
             </tr>`}).join('')}</tbody>
         </table></div>
@@ -8703,17 +8707,21 @@ function dropZones(root){
 function planSplitModal(pid, y1, y2){
   const p=state.projects.find(x=>Number(x.id)===Number(pid)); if(!p) return
   const planned=Number((p._c&&p._c.planned)||0)
+  // האחוזים נמדדים מהיתרה שטרם בוצעה, לא מעלות הפרויקט
+  const done=Object.values((p._c&&p._c.byYear)||{}).reduce((a,v)=>a+Number(v||0),0)
+  const rem=Math.max(0, planned-done)
   const ov=(p.year_split_override && typeof p.year_split_override==='object') ? {...p.year_split_override} : {}
   const val=y=>ov[y]!=null?Number(ov[y]):null
   const row=(y)=>`
     <div class="field"><label>${y}</label>
       <div style="display:flex;gap:8px;align-items:center">
         <input id="sp_a_${y}" type="number" step="1" placeholder="סכום" value="${val(y)!=null?Math.round(val(y)):''}" style="flex:2">
-        <input id="sp_p_${y}" type="number" step="0.1" placeholder="%" value="${(val(y)!=null&&planned)?Math.round(val(y)/planned*1000)/10:''}" style="flex:1">
-        <span class="pnum" style="font-size:12px">% מהאומדן</span>
+        <input id="sp_p_${y}" type="number" step="0.1" placeholder="%" value="${(val(y)!=null&&rem)?Math.round(val(y)/rem*1000)/10:''}" style="flex:1" ${rem?'':'disabled'}>
+        <span class="pnum" style="font-size:12px">% מהיתרה</span>
       </div></div>`
   modal(`תחזית ביצוע · ${p.name}`, `
-    <div class="pnum" style="font-size:12px;margin-bottom:10px">אומדן כולל: ${ils(planned)}${p.expected_end_date?` · סיום מתוכנן ${dmy(p.expected_end_date)}`:''}</div>
+    <div class="pnum" style="font-size:12px;margin-bottom:10px">אומדן כולל: ${ils(planned)} · הוגש עד כה: ${ils(done)} · <b>יתרה לביצוע: ${ils(rem)}</b>${p.expected_end_date?` · סיום מתוכנן ${dmy(p.expected_end_date)}`:''}</div>
+    ${rem?'':'<div class="banner warn" style="margin-bottom:10px">אין יתרה לביצוע — מה שהוגש כבר מכסה את עלות הפרויקט. אפשר להזין סכום ידנית, אך אין ממה לגזור אחוז.</div>'}
     <div class="grid2">${row(y1)}${row(y2)}</div>
     <div class="pnum" id="sp_sum" style="font-size:12px;margin-top:8px"></div>
     <div class="banner info" style="margin-top:10px">הסכומים נשמרים כפריסה ידנית לשנים אלה ומשמשים גם את הדיווח לרשות המים. מחיקת הערך מחזירה את הפריסה האוטומטית.</div>
@@ -8724,10 +8732,10 @@ function planSplitModal(pid, y1, y2){
     const A=y=>ov2.querySelector('#sp_a_'+y), P=y=>ov2.querySelector('#sp_p_'+y)
     const sum=()=>{ const t=[y1,y2].reduce((s,y)=>s+(Number(A(y).value)||0),0)
       ov2.querySelector('#sp_sum').textContent = t
-        ? `סך התחזית לשנתיים: ${ils(t)}${planned?` · ${(t/planned*100).toFixed(0)}% מהאומדן`:''}` : '' }
+        ? `סך התחזית לשנתיים: ${ils(t)}${rem?` · ${(t/rem*100).toFixed(0)}% מהיתרה${t>rem*1.01?' · חורג מהיתרה':''}`:''}` : '' }
     ;[y1,y2].forEach(y=>{
-      A(y).oninput=()=>{ if(planned) P(y).value = A(y).value ? Math.round(Number(A(y).value)/planned*1000)/10 : ''; sum() }
-      P(y).oninput=()=>{ if(planned) A(y).value = P(y).value ? Math.round(Number(P(y).value)/100*planned) : ''; sum() }
+      A(y).oninput=()=>{ if(rem) P(y).value = A(y).value ? Math.round(Number(A(y).value)/rem*1000)/10 : ''; sum() }
+      P(y).oninput=()=>{ if(rem) A(y).value = P(y).value ? Math.round(Number(P(y).value)/100*rem) : ''; sum() }
     })
     sum()
     const put=async(o)=>{
