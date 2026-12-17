@@ -598,7 +598,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '9.9'
+const VERSION = '10.0'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -720,7 +720,7 @@ function dueDate(submitted, days){
   eom.setDate(eom.getDate()+Number(days))
   return `${eom.getFullYear()}-${String(eom.getMonth()+1).padStart(2,'0')}-${String(eom.getDate()).padStart(2,'0')}`
 }
-const BUILD = '16.12.2026'
+const BUILD = '17.12.2026'
 
 // מערך האחזקה — רמה שלישית של הסיווג
 // ששת ראשי הפרקים בגיליונות האחזקה: מים/ביוב × אחזקה/היטלים/השקעות
@@ -790,6 +790,7 @@ let state = { me:null, view:'list', projectId:null, projects:[], project:null,
               parties:[], invoices:[], funding:[], docs:[], users:[], pending:0,
               groups:[], siblings:[], cleaning:false, vendors:[], vendorsMissing:false, costView:null,
               maint:[], maintMissing:false, maintYear:null, stages:[], guarantees:[],
+              ledger:[],
               facilities:[], fAcc:[], fEntries:[], fProjects:[], fCosts:[], facMissing:false,
               facTab:'upkeep', facYear:null, facFrom:1, facTo:12, fChart:null,
               fcM:false, fcF:false, fcW:false,
@@ -1119,6 +1120,9 @@ async function loadProject(id){
   state.guarantees=gua||[]
   const { data:rcp } = await sb.from('funding_receipts').select('*').eq('project_id',p.id)
   state.receipts=rcp||[]
+  // ביצוע לפי הנהלת החשבונות — הטבלה עשויה לא להתקיים בהתקנה ישנה
+  const { data:ldg } = await sb.from('ledger_entries').select('*').eq('project_id',p.id).order('year')
+  state.ledger=ldg||[]
   await Promise.all([loadGroups(), loadSiblings(p), loadVendors()])
 
   if(canEdit() && state.funding.length===0){
@@ -1893,6 +1897,63 @@ async function pipesSave(btn){
   state.pipeEdit=null; toast('נתוני הצנרת נשמרו'); await refresh()
 }
 
+/* ═══════════ ביצוע לפי הנהלת החשבונות ═══════════
+   חשבונות מאזן הבוחן המשויכים לפרויקט, שורה לכל שנה.
+   הסכומים בהנהלת החשבונות הם נטו, ללא מע״מ, ולכן ההשוואה היא מול
+   המצטבר שאושר לגורמים לפני מע״מ. */
+const ledYears = rows => [...new Set((rows||[]).map(r=>Number(r.year)))].sort()
+function ledgerTotals(rows){
+  if(!rows || !rows.length) return null
+  const yrs=ledYears(rows), last=yrs[yrs.length-1]
+  const byYear={}, accs=new Set()
+  let total=0
+  rows.forEach(r=>{ accs.add(r.account_code)
+    const y=Number(r.year)
+    byYear[y]=(byYear[y]||0)+Number(r.debit||0)
+    if(y===last) total += Number(r.opening||0)+Number(r.debit||0)-Number(r.credit||0)
+  })
+  return { yrs, byYear, total, last, accounts:[...accs],
+           names:[...new Set(rows.map(r=>r.account_name).filter(Boolean))] }
+}
+
+function ledgerCard(){
+  const rows=state.ledger||[]
+  const t=ledgerTotals(rows)
+  if(!t) return ''
+  // המצטבר שאושר לגורמים, לפני מע״מ — אותו בסיס כמו בהנהלת החשבונות
+  const sysNet=(state.parties||[]).reduce((a,pt)=>a+Number(partyFinance(pt).approved||0),0)
+  const gap=t.total-sysNet
+  const pct=sysNet>0 ? Math.round(t.total/sysNet*100) : null
+  const tone = !sysNet ? 'var(--ink2)' : (Math.abs(gap)<=Math.max(5000,sysNet*0.02) ? 'var(--ok)'
+             : (Math.abs(gap)<=sysNet*0.1 ? 'var(--amber)' : 'var(--danger)'))
+  return `
+    <div class="section-title">ביצוע לפי הנהלת החשבונות</div>
+    <div class="card">
+      <div class="card-h">
+        <h3>${t.accounts.length>1?`${t.accounts.length} חשבונות`:`חשבון ${esc(t.accounts[0])}`}</h3>
+        <div class="spacer"></div>
+        <span class="pnum">${esc(t.names.join(' · '))}</span>
+      </div>
+      <div class="card-b">
+        <div class="stats" style="margin-bottom:14px">
+          ${t.yrs.map(y=>`<div class="stat"><div class="k">שולם ב-${y}</div>
+            <div class="v num" style="font-size:17px">${t.byYear[y]?ils(t.byYear[y]):'—'}</div></div>`).join('')}
+          <div class="stat"><div class="k">מצטבר בהנה"ח</div><div class="v num" style="font-size:17px">${ils(t.total)}</div></div>
+          <div class="stat"><div class="k">מצטבר במערכת</div><div class="v num" style="font-size:17px">${sysNet?ils(sysNet):'—'}</div></div>
+          <div class="stat"><div class="k">פער</div><div class="v num" style="font-size:17px;color:${tone}">${
+            sysNet?`${gap>0?'+':''}${ils(gap)}${pct!=null?` · ${pct}%`:''}`:'אין חשבונות'}</div></div>
+        </div>
+        ${!sysNet
+          ? `<div class="banner warn" style="margin:0">בהנהלת החשבונות נרשמו תשלומים על הפרויקט, אך במערכת אין עדיין גורמים או חשבונות. שווה להשלים.</div>`
+          : (Math.abs(gap)>Math.max(5000,sysNet*0.1)
+            ? `<div class="banner warn" style="margin:0">פער של ${ils(Math.abs(gap))} בין הנהלת החשבונות למערכת. ${
+                gap>0?'בהנהלת החשבונות נרשם יותר — ייתכן שחסרים חשבונות במערכת, או שהחשבון כולל עבודות מפרויקט אחר.'
+                     :'במערכת אושר יותר — ייתכן שחשבון אושר וטרם שולם.'}</div>`
+            : `<div class="pnum">הסכומים בהנהלת החשבונות הם ללא מע״מ, וההשוואה היא מול המצטבר שאושר לגורמים לפני מע״מ.</div>`)}
+      </div>
+    </div>`
+}
+
 /* ═══════════ מסך פרויקט ═══════════ */
 function viewProject(){
   const p=state.project, f=projectFinance()
@@ -1949,7 +2010,8 @@ function viewProject(){
           }).map(pt=>partyBlock(pt,f)).join('')}</div>`}
     </div>
 
-    ${pipesCard()}`
+    ${pipesCard()}
+    ${ledgerCard()}`
   document.getElementById('back').onclick=()=>go(null)
   const e1=document.getElementById('editProj'); if(e1) e1.onclick=()=>projectModal(p)
   const dp=document.getElementById('dupProj'); if(dp) dp.onclick=duplicateModal
