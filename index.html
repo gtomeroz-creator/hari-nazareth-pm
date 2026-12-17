@@ -625,7 +625,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '11.3'
+const VERSION = '11.4'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -4824,6 +4824,9 @@ const WCAT = { taxes:{t:'מסים אגרות והיטלים',c:'other'}, phone:{
                water:{t:'מים שפירים',c:'sec-water'}, electricity:{t:'חשמל',c:'kind-up'} }
 const WCAT_ORDER = ['taxes','phone','upkeep','lab','contractors','insurance','arnona',
                     'chemicals','sand','sludge','water','electricity']
+// קבוצות התקציב של המט״ש כפי שהן נכנסות לדוח התקציב
+const WVAR_NOEL = ['chemicals','polymer','sand','sludge','water']
+const WFIX_NOCON = ['taxes','phone','upkeep','lab','insurance','arnona']
 const WCHAP = { equipment:'השקעות בציוד ומתקנים', sludge:'השקעות לטיפול בבוצה', electric:'עבודות בלוח חשמל', other:'אחר' }
 const WCHAP_ORDER = ['equipment','sludge','electric','other']
 const wName = id => (state.wwtps.find(w=>w.id===id)||{}).name || '— ללא שיוך —'
@@ -5036,7 +5039,7 @@ function viewWwtp(){
   on('wiAdd', ()=>wInvModal(null)); on('wiAdd2', ()=>wInvModal(null))
   const wid=state.wOnly||(state.wwtps[0]||{}).id
   on('wbFc', ()=>{ state.fcW=!state.fcW; viewWwtp() })
-  appEl().querySelectorAll('.linkcell[data-wbc]').forEach(b=>b.onclick=()=>wMonthDetail(cur,null,state.wOnly||(state.wwtps[0]||{}).id,b.dataset.wbc))
+  appEl().querySelectorAll('.linkcell[data-wbc]').forEach(b=>b.onclick=()=>wMonthDetail(cur,null,state.wOnly||null,b.dataset.wbc))
   on('wbAdd',  ()=>wBudModal(null, wid, cur, viewWwtp)); on('wbAdd2', ()=>wBudModal(null, wid, cur, viewWwtp))
   on('wbMeta', ()=>wBudMetaModal(wid, cur, viewWwtp))
   on('wbCopy', async()=>{
@@ -5340,9 +5343,20 @@ const WGRP = { fixed:'הוצאות קבועות', variable:'הוצאות משת�
 const wBudMeta = (wid,y) => state.wBudMeta.find(m=>m.wwtp_id===wid && Number(m.year)===Number(y)) || null
 
 function viewWBudget(cur){
+  // בבחירת "כל המט״שים" הסעיפים מאוחדים לפי שם — כל שורה היא סכום אותה שורה בכל המט״שים
+  const ALL = !state.wOnly
   const wid = state.wOnly || (state.wwtps[0]||{}).id
-  const rows = state.wBudget.filter(r=>r.wwtp_id===wid && Number(r.year)===cur).sort((a,b)=>(a.seq||0)-(b.seq||0))
-  const meta = wBudMeta(wid,cur)
+  const mine = state.wBudget.filter(r=>Number(r.year)===cur && (ALL || r.wwtp_id===wid))
+  const rows = ALL ? (()=>{ const m={}
+      mine.forEach(r=>{ const k=(r.grp||'fixed')+'|'+r.name
+        if(!m[k]) m[k]={ id:'agg', grp:r.grp, seq:r.seq, name:r.name, cat:r.cat, monthly:0, note:'' }
+        m[k].monthly+=Number(r.monthly||0) })
+      return Object.values(m).sort((a,b)=>(a.seq||0)-(b.seq||0)) })()
+    : mine.slice().sort((a,b)=>(a.seq||0)-(b.seq||0))
+  const meta = ALL ? (state.wBudMeta.filter(m=>Number(m.year)===cur)
+      .reduce((a,m)=>({ daily_flow:(a.daily_flow||0)+Number(m.daily_flow||0),
+                        contingency_pct:a.contingency_pct ?? m.contingency_pct, note:null }), {contingency_pct:null}))
+    : wBudMeta(wid,cur)
   const bzm  = Number(meta?.contingency_pct ?? 5)
   const grpSum = g => rows.filter(r=>r.grp===g).reduce((s,r)=>s+Number(r.monthly||0),0)
   const base = grpSum('fixed')+grpSum('variable')
@@ -5351,7 +5365,7 @@ function viewWBudget(cur){
   // נכללים בו גם החודשים שהושלמו, כדי להשוות שנה מלאה מול התקציב השנתי.
   const FCB = state.fcW ? fcGet('W',state.wEntries,cur,wKey) : {rows:[],months:[],why:''}
   const EB  = state.fcW ? state.wEntries.concat(FCB.rows) : state.wEntries
-  const ent = EB.filter(r=>r.wwtp_id===wid && Number(r.year)===cur)
+  const ent = EB.filter(r=>(ALL || r.wwtp_id===wid) && Number(r.year)===cur)
   const actCat = c => c ? ent.reduce((s,r)=>s+((r.category===c)?Number(r.amount||0):0),0) : 0
   const actGrp = g => rows.filter(r=>r.grp===g).reduce((s,r)=>s+actCat(r.cat),0)
   const actual = ent.reduce((s,r)=>s+Number(r.amount||0),0)
@@ -5363,10 +5377,10 @@ function viewWBudget(cur){
   return `
     <div class="card">
       <div class="card-h"><h2>תקציב אחזקה שוטפת</h2>
-        <span class="pnum">${esc(wName(wid))} · ${cur}</span>
+        <span class="pnum">${ALL?`כל המט״שים · ${n0(new Set(mine.map(r=>r.wwtp_id)).size)} מט״שים`:esc(wName(wid))} · ${cur}</span>
         <div class="spacer"></div>
         ${fcBtn(state.fcW,'wbFc')}
-        ${canEdit()?`<button class="btn sm" id="wbCopy">שכפול לשנה הבאה</button>
+        ${canEdit()&&!ALL?`<button class="btn sm" id="wbCopy">שכפול לשנה הבאה</button>
         <button class="btn sm" id="wbCopyW">שכפול למט״ש אחר</button>
         <button class="btn sm" id="wbMeta">נתוני בסיס</button>
         <button class="btn primary sm" id="wbAdd">סעיף חדש</button>`:''}
@@ -5374,8 +5388,9 @@ function viewWBudget(cur){
       ${meta?`<div class="card-b" style="padding-bottom:0"><div class="pnum" style="font-size:12px">
         ${meta.daily_flow?`ספיקה יומית: ${n0(meta.daily_flow)} מ״ק`:''}${meta.note?` · ${esc(meta.note)}`:''} · בצ״מ ${bzm}%
       </div></div>`:''}
-      ${!rows.length?`<div class="empty"><p>אין עדיין תקציב ל${esc(wName(wid))} בשנת ${cur}.</p>
-        ${canEdit()?`<button class="btn primary" id="wbAdd2">סעיף חדש</button>`:''}</div>`:`
+      ${ALL?`<div class="banner info" style="margin:10px 14px">מוצג סכום כל המט״שים. לעריכת סעיף, שכפול או נתוני בסיס יש לבחור מט״ש בבורר שלמעלה.</div>`:''}
+      ${!rows.length?`<div class="empty"><p>אין עדיין תקציב ל${ALL?'מט״שים':esc(wName(wid))} בשנת ${cur}.</p>
+        ${canEdit()&&!ALL?`<button class="btn primary" id="wbAdd2">סעיף חדש</button>`:''}</div>`:`
       <div class="tbl-wrap"><table>
         <thead><tr><th>#</th><th>תאור העבודה</th><th>עלות חודשית</th><th>תקציב שנתי</th>
           <th>ביצוע ${cur}${state.fcW?' · כולל תחזית':''}</th><th>ניצול</th><th>הערות</th>${canEdit()?'<th></th>':''}</tr></thead>
@@ -5396,8 +5411,8 @@ function viewWBudget(cur){
               <td class="money num">${a?`<button class="linkcell" data-wbc="${r.cat}">${ils(a)}</button>`:'<span class="pnum">—</span>'}</td>
               <td class="num">${useCell(a,b)}</td>
               <td style="font-size:12px;color:var(--ink3)">${esc(r.note||'')}</td>
-              ${canEdit()?`<td style="white-space:nowrap"><button class="btn xs" data-wb="${r.id}">עריכה</button>
-                <button class="btn xs danger" data-wbd="${r.id}">מחיקה</button></td>`:''}</tr>`}).join('')}
+              ${canEdit()?(ALL?'<td></td>':`<td style="white-space:nowrap"><button class="btn xs" data-wb="${r.id}">עריכה</button>
+                <button class="btn xs danger" data-wbd="${r.id}">מחיקה</button></td>`):''}</tr>`}).join('')}
           </tbody>`}).join('')}
         <tfoot>
           ${Math.abs(unmapped)>1?`<tr><td colspan="4" style="padding:10px 14px;color:var(--amber)">חשבוניות שאין להן סעיף תקציב מקביל</td>
@@ -6930,32 +6945,57 @@ const RCH = { 'מים – עלויות אספקה':'#5997B3', 'מים – עלו
 const RPT_INV = r => r.ch==='שימושים – השקעות'
 const RPT_OP  = r => !RPT_INV(r) && r.ch!=='מקורות לביצוע השקעות'
 const RPT = [
-  { i:1,  ch:'מים – עלויות אספקה',        it:'קבלני משנה רשת',      src:'מערך אחזקה · מים × אחזקה' },
-  { i:2,  ch:'מים – עלויות אספקה',        it:'קבלני משנה מתקנים',   src:'מתקנים · רשת מים · ללא חשמל' },
-  { i:3,  ch:'מים – עלויות אספקה',        it:'חומרים' },
-  { i:4,  ch:'מים – עלויות אספקה',        it:'יעוץ מקצועי',         src:'דיגומים · יעוץ מים' },
-  { i:5,  ch:'מים – עלויות אספקה',        it:'דגימות מים',          src:'דיגומים · בדיקות מיקרוביאליות ודיגום מי שתיה' },
-  { i:6,  ch:'מים – עלויות אספקה',        it:'אחרות',               src:'דיגומים · שטיפה וחיטוי' },
-  { i:7,  ch:'מים – עלויות הפקה ורכישה',  it:'רכישת מים ממקורות',   src:'רכישת מים · חשבונות מקורות' },
-  { i:8,  ch:'ביוב – איסוף והולכת שפכים', it:'אנרגיה',              src:'מתקנים · חשמל · כל המתקנים' },
-  { i:9,  ch:'ביוב – איסוף והולכת שפכים', it:'קבלני משנה רשת',      src:'מערך אחזקה · ביוב × אחזקה' },
-  { i:10, ch:'ביוב – איסוף והולכת שפכים', it:'קבלני משנה מתקנים',   src:'מתקנים · רשת ביוב · ללא חשמל' },
-  { i:11, ch:'ביוב – איסוף והולכת שפכים', it:'חומרים' },
-  { i:12, ch:'ביוב – איסוף והולכת שפכים', it:'ייעוץ מקצועי',        src:'דיגומים · יעוץ שפכי תעשייה' },
-  { i:13, ch:'ביוב – איסוף והולכת שפכים', it:'אחרות' },
-  { i:26, ch:'ביוב – איסוף והולכת שפכים', it:'דיגום שפכים',         src:'דיגומים · דיגום מי שפכים' },
-  { i:14, ch:'ביוב – טיהור שפכים',        it:'קבלני משנה',          src:'מט״שים · קבלני משנה' },
-  { i:15, ch:'ביוב – טיהור שפכים',        it:'אנרגיה',              src:'מט״שים · חשמל' },
-  { i:16, ch:'ביוב – טיהור שפכים',        it:'עלות טיהור שפכים' },
-  { i:17, ch:'ביוב – טיהור שפכים',        it:'יעוץ מקצועי' },
-  { i:18, ch:'מקורות לביצוע השקעות',      it:'תחזית גביית דמי הקמה נטו (בניכוי עמלות)' },
-  { i:19, ch:'מקורות לביצוע השקעות',      it:'מענקים ממילת"ב',      src:'פרויקטים · תקבולי מימון מסוג מענק' },
-  { i:20, ch:'שימושים – השקעות',          it:'השקעה בשיקום תשתיות מים',  src:'אחזקה מים × השקעות + פרויקטי שיקום מים' },
-  { i:21, ch:'שימושים – השקעות',          it:'השקעה בשיקום תשתיות ביוב', src:'אחזקה ביוב × השקעות + פרויקטי שיקום ביוב' },
-  { i:22, ch:'שימושים – השקעות',          it:'השקעה בפיתוח תשתיות מים',  src:'אחזקה מים × היטלים + פרויקטי פיתוח מים' },
-  { i:23, ch:'שימושים – השקעות',          it:'השקעה בפיתוח תשתיות ביוב', src:'אחזקה ביוב × היטלים + פרויקטי פיתוח ביוב' },
-  { i:24, ch:'שימושים – השקעות',          it:'השקעות אחרות',             src:'מתקנים · תשלומים בפרויקטים' },
-  { i:25, ch:'שימושים – השקעות',          it:'השקעה במט"ש ומערכות הולכה אזורית', src:'מט״שים · תשלומי השקעות + פרויקטי תשתית ביוב אזורית' }
+  { i:1,  ch:'מים – עלויות אספקה',        it:'קבלני משנה רשת',      src:'מערך אחזקה',
+    rule:'תחום מים, סיווג אחזקה, לפי שנת החשבונית' },
+  { i:2,  ch:'מים – עלויות אספקה',        it:'קבלני משנה מתקנים',   src:'מתקנים',
+    rule:'מתקני רשת המים, כל הסיווגים למעט חשמל' },
+  { i:27, ch:'מים – עלויות אספקה',        it:'אנרגיה',              src:'מתקנים',
+    rule:'סיווג חשמל במתקני המים ובמחסן' },
+  { i:3,  ch:'מים – עלויות אספקה',        it:'חומרים',              rule:'הזנה ידנית בלבד' },
+  { i:4,  ch:'מים – עלויות אספקה',        it:'יעוץ מקצועי',         src:'דיגומים',
+    rule:'סיווג יעוץ מים' },
+  { i:5,  ch:'מים – עלויות אספקה',        it:'דגימות מים',          src:'דיגומים',
+    rule:'בדיקות מיקרוביאליות ודיגום מי שתיה יחד' },
+  { i:6,  ch:'מים – עלויות אספקה',        it:'אחרות',               src:'דיגומים',
+    rule:'סיווג שטיפה וחיטוי' },
+  { i:7,  ch:'מים – עלויות הפקה ורכישה',  it:'רכישת מים ממקורות',   src:'רכישת מים',
+    rule:'סכום נטו של חשבונות מקורות, שני החוזים יחד' },
+  { i:8,  ch:'ביוב – איסוף והולכת שפכים', it:'אנרגיה',              src:'מתקנים',
+    rule:'סיווג חשמל במתקני הביוב' },
+  { i:9,  ch:'ביוב – איסוף והולכת שפכים', it:'קבלני משנה רשת',      src:'מערך אחזקה',
+    rule:'תחום ביוב, סיווג אחזקה' },
+  { i:10, ch:'ביוב – איסוף והולכת שפכים', it:'קבלני משנה מתקנים',   src:'מתקנים',
+    rule:'מתקני רשת הביוב, כל הסיווגים למעט חשמל' },
+  { i:11, ch:'ביוב – איסוף והולכת שפכים', it:'חומרים',              rule:'הזנה ידנית בלבד' },
+  { i:12, ch:'ביוב – איסוף והולכת שפכים', it:'ייעוץ מקצועי',        src:'דיגומים',
+    rule:'סיווג יעוץ שפכי תעשייה' },
+  { i:13, ch:'ביוב – איסוף והולכת שפכים', it:'אחרות',               rule:'הזנה ידנית בלבד' },
+  { i:26, ch:'ביוב – איסוף והולכת שפכים', it:'דיגום שפכים',         src:'דיגומים',
+    rule:'סיווג דיגום מי שפכים' },
+  { i:14, ch:'ביוב – טיהור שפכים',        it:'קבלני משנה',          src:'מט״שים',
+    rule:'רישום חשבוניות, סיווג קבלני משנה · ההערכה מתקציב האחזקה, הוצאות קבועות שורה 5' },
+  { i:15, ch:'ביוב – טיהור שפכים',        it:'אנרגיה',              src:'מט״שים',
+    rule:'רישום חשבוניות, סיווג חשמל · ההערכה מתקציב האחזקה, הוצאות משתנות שורה 6' },
+  { i:16, ch:'ביוב – טיהור שפכים',        it:'עלות טיהור שפכים',    src:'מט״שים',
+    rule:'כל ההוצאות המשתנות למעט חשמל — כימיקלים, פינוי חול, פינוי בוצה ומים שפירים' },
+  { i:17, ch:'ביוב – טיהור שפכים',        it:'הוצאות קבועות באחזקת מט״ש', src:'מט״שים',
+    rule:'כל ההוצאות הקבועות למעט קבלני משנה — מסים, טלפון, אחזקה, מעבדה, ביטוח וארנונה' },
+  { i:18, ch:'מקורות לביצוע השקעות',      it:'תחזית גביית דמי הקמה נטו (בניכוי עמלות)',
+    rule:'הזנה ידנית בלבד' },
+  { i:19, ch:'מקורות לביצוע השקעות',      it:'מענקים ממילת"ב',      src:'פרויקטים',
+    rule:'תקבולים במקורות מימון מסוג מענק, לפי תאריך הקבלה · ההערכה היא יתרת הגבייה' },
+  { i:20, ch:'שימושים – השקעות',          it:'השקעה בשיקום תשתיות מים',  src:'אחזקה ופרויקטים',
+    rule:'מים × השקעות, ועוד חשבונות בפרויקטי שיקום מים' },
+  { i:21, ch:'שימושים – השקעות',          it:'השקעה בשיקום תשתיות ביוב', src:'אחזקה ופרויקטים',
+    rule:'ביוב × השקעות, ועוד חשבונות בפרויקטי שיקום ביוב' },
+  { i:22, ch:'שימושים – השקעות',          it:'השקעה בפיתוח תשתיות מים',  src:'אחזקה ופרויקטים',
+    rule:'מים × היטלים, ועוד חשבונות בפרויקטי פיתוח מים' },
+  { i:23, ch:'שימושים – השקעות',          it:'השקעה בפיתוח תשתיות ביוב', src:'אחזקה ופרויקטים',
+    rule:'ביוב × היטלים, ועוד חשבונות בפרויקטי פיתוח ביוב' },
+  { i:24, ch:'שימושים – השקעות',          it:'השקעות אחרות',             src:'מתקנים ופרויקטים',
+    rule:'תשלומים בפרויקטי מתקנים, ועוד חשבונות בפרויקטים שקודם ההנדסי שלהם מתקני מים או מתקני ביוב' },
+  { i:25, ch:'שימושים – השקעות',          it:'השקעה במט"ש ומערכות הולכה אזורית', src:'מט״שים ופרויקטים',
+    rule:'תשלומי השקעות במט״שים, ועוד חשבונות בפרויקטי תשתית ביוב אזורית · ההערכה מתת־לשונית ההשקעות' }
 ]
 
 async function loadReport(){
@@ -6995,8 +7035,10 @@ function rptCalc(y){
     s+((Number(r.year)===y && cats.includes(r.category))?Number(r.amount||0):0),0)
   const water=()=>state.wBills.reduce((s,b)=>s+((Number(b.year)===y)?Number(b.net_amount||0):0),0)
   // תשלומים בפרויקטים: החלק הנוכחי של כל חשבון, לפי שנת ההגשה
-  const projPay=(sec,kind)=>{
+  const projPay=(sec,kind,engs)=>{
     const match=p=>{
+      // שיוך לפי קוד הנדסי — בלי הפרויקטים האזוריים, שנספרים בשורה 25
+      if(engs && (!engs.includes(p.eng_code) || p.project_kind==='regional')) return false
       if(kind && p.project_kind!==kind) return false
       if(!sec) return true
       if(p.sector===sec) return true
@@ -7031,18 +7073,22 @@ function rptCalc(y){
   V[1]=mSum('water','maintenance');            V[9]=mSum('sewage','maintenance')
   // שורות 2 ו-10 מרכזות את סיווגי המתקנים לפי רשת, למעט החשמל שמדווח בשורה 8
   V[2]=fSum('water',FCAT_NOEL);                V[10]=fSum('sewage',FCAT_NOEL)
-  V[8]=fSumCat(['electricity'])
+  // חשמל המתקנים מתפצל: מתקני הביוב לשורה 8, מתקני המים והמחסן לשורה 27
+  V[8]=fSum('sewage',['electricity'])
+  V[27]=state.fEntries.reduce((s,r)=>s+((Number(r.year)===y && r.category==='electricity'
+        && netOf(r.facility_id)!=='sewage') ? Number(r.amount||0) : 0),0)
   V[4]=sSum(['advw']);                         V[12]=sSum(['advs'])
   V[5]=sSum(['micro','drink']);                V[6]=sSum(['flush'])
   V[26]=sSum(['sewage'])
   V[7]=water()
   V[14]=wSum(['contractors']);                 V[15]=wSum(['electricity'])
+  V[16]=wSum(WVAR_NOEL);                       V[17]=wSum(WFIX_NOCON)
   V[19]=grants()
   V[20]=mSum('water','investment') +projPay('water','upgrade')
   V[21]=mSum('sewage','investment')+projPay('sewage','upgrade')
   V[22]=mSum('water','levy')       +projPay('water','development')
   V[23]=mSum('sewage','levy')      +projPay('sewage','development')
-  V[24]=facProj()
+  V[24]=facProj()+projPay(null,null,['water_facilities','sewage_facilities'])
   V[25]=wwtpInv()+projPay(null,'regional')
   // החלק שאינו מגיע מתשלומי הפרויקטים — ההערכה לשנה הבאה נשענת עליו בלבד,
   // ואת חלק הפרויקטים היא לוקחת מעמודות התחזית שבטבלת הפרויקטים.
@@ -7084,9 +7130,11 @@ function rptRowsOf(i, y){
   const W=cats=>(SRC={t:'מט״שים',c:'st-execution'}) && state.wEntries.filter(r=>Number(r.year)===y && cats.includes(r.category))
     .forEach(r=>add(r.item_name||(WCAT[r.category]||{}).t,
       [wName(r.wwtp_id), r.supplier, (WCAT[r.category]||{}).t].filter(Boolean).join(' · '), r.month, r.amount, r._fc))
-  const PAY=(sec,kind)=>{
+  const PAY=(sec,kind,engs)=>{
     SRC={t:'חשבון בפרויקט',c:'kind-reg'}
     const match=p=>{
+      // שיוך לפי קוד הנדסי — בלי הפרויקטים האזוריים, שנספרים בשורה 25
+      if(engs && (!engs.includes(p.eng_code) || p.project_kind==='regional')) return false
       if(kind && p.project_kind!==kind) return false
       if(!sec) return true
       if(p.sector===sec) return true
@@ -7112,13 +7160,18 @@ function rptRowsOf(i, y){
   }
   if(i===1) M('water','maintenance');            else if(i===9)  M('sewage','maintenance')
   else if(i===2) F('water',FCAT_NOEL);           else if(i===10) F('sewage',FCAT_NOEL)
-  else if(i===8) F(null,['electricity'])
+  else if(i===8) F('sewage',['electricity'])
+  else if(i===27) (SRC={t:'מתקנים',c:'sec-water'}) && state.fEntries
+    .filter(r=>Number(r.year)===y && r.category==='electricity' && netOf(r.facility_id)!=='sewage')
+    .forEach(r=>add(r.item_name||'חשמל',
+      [fName(r.facility_id), r.supplier].filter(Boolean).join(' · '), r.month, r.amount, r._fc))
   else if(i===4) S(['advw']);                    else if(i===12) S(['advs'])
   else if(i===5) S(['micro','drink']);           else if(i===6)  S(['flush'])
   else if(i===26) S(['sewage'])
   else if(i===7) (SRC={t:'רכישת מים',c:'sec-water'}) && state.wBills.filter(b=>Number(b.year)===y)
     .forEach(b=>add(`חשבון ${MONTHS[b.month-1]}`, b.bill_no||'', b.month, b.net_amount, b._fc))
   else if(i===14) W(['contractors']);            else if(i===15) W(['electricity'])
+  else if(i===16) W(WVAR_NOEL);                  else if(i===17) W(WFIX_NOCON)
   else if(i===19){
     SRC={t:'תקבול מענק',c:'st-done'}
     const gid={}; state.rFund.filter(f=>f.source_type==='grant').forEach(f=>gid[f.id]=f)
@@ -7131,10 +7184,14 @@ function rptRowsOf(i, y){
   else if(i===21){ M('sewage','investment'); PAY('sewage','upgrade') }
   else if(i===22){ M('water','levy');        PAY('water','development') }
   else if(i===23){ M('sewage','levy');       PAY('sewage','development') }
-  else if(i===24) (SRC={t:'השקעה במתקן',c:'kind-up'}) && state.fCosts.filter(c=>yOf(c.cost_date)===y).forEach(c=>{
+  else if(i===24){
+    SRC={t:'השקעה במתקן',c:'kind-up'}
+    state.fCosts.filter(c=>yOf(c.cost_date)===y).forEach(c=>{
       const pr=(state.fProjects||[]).find(p=>p.id===c.project_id)
       add(c.description||'תשלום', [pr?pr.name:'', c.doc_ref].filter(Boolean).join(' · '),
           c.cost_date?Number(String(c.cost_date).slice(5,7)):null, c.amount) })
+    PAY(null,null,['water_facilities','sewage_facilities'])
+  }
   else if(i===25){
     SRC={t:'השקעה במט״ש',c:'kind-up'}
     state.wCosts.filter(c=>yOf(c.cost_date)===y).forEach(c=>{
@@ -7217,10 +7274,25 @@ function viewReport(){
   const PFC={ 20:()=>pFcOf('water','upgrade'),      21:()=>pFcOf('sewage','upgrade'),
               22:()=>pFcOf('water','development'),  23:()=>pFcOf('sewage','development'),
               25:()=>pFcOf(null,'regional') }
-  const estSrc=i=> i===19 ? 'יתרה לגבייה' : (PFC[i] ? 'תחזית הפרויקטים' : '')
+  // תקציב האחזקה של המט״שים לשנת התוכנית — סכום כל המט״שים, עלות חודשית כפול שנים עשר
+  const wbPlan = pick => state.wBudget
+    .filter(r=>Number(r.year)===plan && pick(r))
+    .reduce((a,r)=>a+Number(r.monthly||0),0)*12
+  const WFC={ 14:()=>wbPlan(r=>r.grp==='fixed'    && r.cat==='contractors'),
+              15:()=>wbPlan(r=>r.grp==='variable' && r.cat==='electricity'),
+              16:()=>wbPlan(r=>r.grp==='variable' && r.cat!=='electricity'),
+              17:()=>wbPlan(r=>r.grp==='fixed'    && r.cat!=='contractors') }
+  // השקעות המט״שים לשנת התוכנית — מתת־לשונית ההשקעות
+  const wInvPlan = () => (state.wInv||[])
+    .reduce((a,x)=>a+((Number(x.year)===plan)?Number(x.estimate||0):0),0)
+  const estSrc=i=> i===19 ? 'יתרה לגבייה'
+    : (i===25 ? 'השקעות ותחזית הפרויקטים'
+    : (PFC[i] ? 'תחזית הפרויקטים' : (WFC[i] ? 'תקציב האחזקה במט״שים' : '')))
   const est=i=>{ const l=line(i)
     if(l.est_manual!=null && l.est_manual!=='') return Number(l.est_manual)
     if(i===19){ const v=grantLeft(); return v||null }
+    if(WFC[i]){ const v=WFC[i](); return v||null }
+    if(i===25){ const v=wInvPlan()+PFC[25](); return v||null }
     if(PFC[i]){ const v=((Vfc._m&&Vfc._m[i])||0)*(1+growth/100)+PFC[i](); return v||null }
     const base=Vfc[i]
     return base ? base*(1+growth/100) : null }
@@ -7246,6 +7318,25 @@ function viewReport(){
           tot+=left
           rows+=row(pr?pr.name:(f.name||'מענק'),
             `${f.name||''} · אושר ${ils(f.amount)} · התקבל ${ils(rec[f.id]||0)}`, left) })
+    } else if(WFC[i]){
+      head=`<span class="tag st-execution">תקציב האחזקה במט״שים</span> סעיפי התקציב של שנת ${plan} בכל המט״שים, עלות חודשית כפול שנים עשר`
+      const pick = i===14 ? (r=>r.grp==='fixed'&&r.cat==='contractors')
+                 : i===15 ? (r=>r.grp==='variable'&&r.cat==='electricity')
+                 : i===16 ? (r=>r.grp==='variable'&&r.cat!=='electricity')
+                 :          (r=>r.grp==='fixed'&&r.cat!=='contractors')
+      state.wBudget.filter(r=>Number(r.year)===plan && pick(r) && Number(r.monthly||0))
+        .sort((a,b)=>(a.seq||0)-(b.seq||0)).forEach(r=>{
+          const v=Number(r.monthly||0)*12; tot+=v
+          rows+=row(r.name, wName(r.wwtp_id)+' · '+ils(r.monthly)+' לחודש', v) })
+    } else if(i===25){
+      head=`<span class="tag kind-up">השקעות ותחזית הפרויקטים</span> ההשקעות המתוכננות במט״שים לשנת ${plan}, ובצידן תחזית הפרויקטים האזוריים`
+      ;(state.wInv||[]).filter(x=>Number(x.year)===plan && Number(x.estimate||0))
+        .forEach(x=>{ const v=Number(x.estimate||0); tot+=v
+          rows+=row(x.description||'השקעה', [wName(x.wwtp_id), WCHAP[x.chapter]||'', x.location||''].filter(Boolean).join(' · '), v) })
+      state.rProjects.filter(p=>p.project_kind==='regional').forEach(p=>{
+        const o=p.year_split_override, v=o&&o[plan]!=null?Number(o[plan]):0
+        if(!v) return; tot+=v
+        rows+=row(p.name, [p.eng_code, 'תחזית הפרויקט'].filter(Boolean).join(' · '), v) })
     } else if(PFC[i]){
       head=`<span class="tag kind-reg">תחזית הפרויקטים</span> הסכומים שהוזנו בעמודות התחזית בטבלת הפרויקטים, בתוספת האחזקה`
       const sec = i===20||i===22 ? 'water' : (i===25 ? null : 'sewage')
@@ -7306,7 +7397,7 @@ function viewReport(){
           <th>כספים ${p2}</th><th>כספים ${p1}</th>
           <th>מהמערכת ${p1}</th><th>פער</th>
           <th>תקציב ${cur}</th><th>צפי ביצוע ${cur}</th>
-          <th>הערכה ${plan}</th><th>מקור</th></tr></thead>
+          <th>הערכה ${plan}</th><th>מקור הנתון</th><th>הכלל המדויק</th><th>הערות</th></tr></thead>
         <tbody>${RPT.map((r,ri)=>{
           const l=line(r.i), sysP1=Vp1[r.i], fin1=l.fin_prev1!=null?Number(l.fin_prev1):null
           const cc=RCH[r.ch]||'#8A95A1'
@@ -7327,22 +7418,23 @@ function viewReport(){
             ${l.est_manual!=null&&l.est_manual!==''?'<div class="pnum" style="font-size:10px">ידני</div>'
               :(est(r.i)!=null?`<div style="font-size:10px"><button class="linkcell pnum" data-es="${r.i}"
                  style="font-size:10px">${estSrc(r.i)||`+${growth}% על ${cur}`}</button></div>`:'')}</td>
-          <td style="font-size:11px;color:var(--ink3)">
-            <div>${r.src||'<span class="pnum">נתון כספים</span>'}</div>
-            <button class="linkcell" data-note="${r.i}" style="font-size:11px;margin-top:4px;white-space:normal;text-align:right;${l.note?'':'color:var(--ink3)'}">${l.note?esc(l.note):'הוספת הערה'}</button></td>
+          <td style="font-size:11.5px;color:var(--ink2);white-space:nowrap">${r.src||'<span class="pnum">נתון כספים</span>'}</td>
+          <td style="font-size:11.5px;color:var(--ink3);min-width:230px">${r.rule||''}</td>
+          <td style="font-size:11.5px;min-width:130px">
+            <button class="linkcell" data-note="${r.i}" style="font-size:11.5px;white-space:normal;text-align:right;${l.note?'':'color:var(--ink3)'}">${l.note?esc(l.note):'הוספת הערה'}</button></td>
         </tr>`}).join('')}</tbody>
         <tfoot>
-          <tr style="background:var(--line2)"><td colspan="2" style="font-weight:700;padding:9px">סה״כ עלויות תפעול (1–17)</td>
+          <tr style="background:var(--line2)"><td colspan="2" style="font-weight:700;padding:9px">סה״כ עלויות תפעול</td>
             <td class="money num">${ils(RPT.filter(RPT_OP).reduce((s,r)=>s+Number(line(r.i).fin_prev2||0),0))}</td>
             <td class="money num">${ils(RPT.filter(RPT_OP).reduce((s,r)=>s+Number(line(r.i).fin_prev1||0),0))}</td>
             <td class="money num">${ils(tot(i=>Vp1[i]))}</td><td></td>
             <td class="money num">${ils(RPT.filter(RPT_OP).reduce((s,r)=>s+Number(line(r.i).budget_cur||0),0))}</td>
             <td class="money num">${ils(tot(i=>Vfc[i]))}</td>
-            <td class="money num" style="font-weight:700">${ils(tot(i=>est(i)))}</td><td></td></tr>
-          <tr style="background:var(--ink);color:#fff"><td colspan="2" style="font-weight:700;padding:11px">סה״כ השקעות (20–25)</td>
+            <td class="money num" style="font-weight:700">${ils(tot(i=>est(i)))}</td><td colspan="3"></td></tr>
+          <tr style="background:var(--ink);color:#fff"><td colspan="2" style="font-weight:700;padding:11px">סה״כ השקעות</td>
             <td colspan="2"></td><td class="money num">${ils(totInv(i=>Vp1[i]))}</td><td colspan="2"></td>
             <td class="money num">${ils(totInv(i=>Vfc[i]))}</td>
-            <td class="money num" style="font-size:15px">${ils(totInv(i=>est(i)))}</td><td></td></tr>
+            <td class="money num" style="font-size:15px">${ils(totInv(i=>est(i)))}</td><td colspan="3"></td></tr>
         </tfoot></table></div>
     </div>`
 
@@ -7489,24 +7581,24 @@ function rptExport(plan, Vp2, Vp1, Vfc, est){
     ['נא למלא את הערכתך בעמודה H ולפרט בעמודה I'],
     [],
     ['#','פרק','סעיף',`דוח כספי ${plan-3}`,`דוח כספי ${plan-2}`,`תקציב ${plan-1}`,
-     `צפי ביצוע ${plan-1}`,`הערכת מהנדס ${plan}`,'הערות / הנחות המהנדס','מקור הנתון']
+     `צפי ביצוע ${plan-1}`,`הערכת מהנדס ${plan}`,'הערות / הנחות המהנדס','מקור הנתון','הכלל המדויק']
   ]
   RPT.forEach(r=>{
     const l=line(r.i)
     aoa.push([ r.i, r.ch, r.it,
       K(l.fin_prev2), K(l.fin_prev1), K(l.budget_cur),
       K(r.src?Vfc[r.i]:null), K(est(r.i)),
-      l.note||'', r.src?('מערכת ניהול הפרויקטים · '+r.src):'' ])
+      l.note||'', r.src?('מערכת ניהול הפרויקטים · '+r.src):'', r.rule||'' ])
   })
   aoa.push([])
-  aoa.push(['','','סה״כ עלויות תפעול (1–17)','','','',
+  aoa.push(['','','סה״כ עלויות תפעול','','','',
     K(RPT.filter(RPT_OP).reduce((s,r)=>s+(Vfc[r.i]||0),0)),
     K(RPT.filter(RPT_OP).reduce((s,r)=>s+(est(r.i)||0),0))])
-  aoa.push(['','','סה״כ השקעות (20–25)','','','',
+  aoa.push(['','','סה״כ השקעות','','','',
     K(RPT.filter(RPT_INV).reduce((s,r)=>s+(Vfc[r.i]||0),0)),
     K(RPT.filter(RPT_INV).reduce((s,r)=>s+(est(r.i)||0),0))])
   const ws=XLSX.utils.aoa_to_sheet(aoa)
-  ws['!cols']=[{wch:5},{wch:26},{wch:34},{wch:13},{wch:13},{wch:13},{wch:14},{wch:16},{wch:34},{wch:40}]
+  ws['!cols']=[{wch:5},{wch:26},{wch:34},{wch:13},{wch:13},{wch:13},{wch:14},{wch:16},{wch:34},{wch:22},{wch:52}]
   if(!ws['!views']) ws['!views']=[{rightToLeft:true}]
   const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'הערכת מהנדס')
   XLSX.writeFile(wb, `הערכת מהנדס לשנת ${plan} - הרי נצרת.xlsx`)
