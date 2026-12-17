@@ -614,7 +614,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '10.6'
+const VERSION = '10.7'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -3916,6 +3916,8 @@ const FCAT = { electricity:{t:'חשמל',c:'kind-up'}, upkeep:{t:'אחזקה ש�
                chemicals:{t:'כימיקלים',c:'sec-water'}, lab:{t:'מעבדה ודגימות',c:'st-planning'},
                debris:{t:'גבבה',c:'other'}, pest:{t:'הדברה',c:'st-tender'} }
 const FCAT_ORDER = ['electricity','upkeep','debris','pest']
+// בדוח התקציב החשמל של המתקנים מדווח בשורת האנרגיה ולא בשורות קבלני המשנה
+const FCAT_NOEL = Object.keys(FCAT).filter(k=>k!=='electricity')
 const FNET = { water:'מים', sewage:'ביוב', store:'מחסן', other:'אחר' }
 const FNET_TAG = n => n==='water'?'sec-water':(n==='sewage'?'sec-sewage':'other')
 const fName = id => (state.facilities.find(f=>f.id===id)||{}).name || '— ללא שיוך —'
@@ -6850,15 +6852,15 @@ const RPT_INV = r => r.ch==='שימושים – השקעות'
 const RPT_OP  = r => !RPT_INV(r) && r.ch!=='מקורות לביצוע השקעות'
 const RPT = [
   { i:1,  ch:'מים – עלויות אספקה',        it:'קבלני משנה רשת',      src:'מערך אחזקה · מים × אחזקה' },
-  { i:2,  ch:'מים – עלויות אספקה',        it:'קבלני משנה מתקנים',   src:'מתקנים · רשת מים · כל הסיווגים' },
+  { i:2,  ch:'מים – עלויות אספקה',        it:'קבלני משנה מתקנים',   src:'מתקנים · רשת מים · ללא חשמל' },
   { i:3,  ch:'מים – עלויות אספקה',        it:'חומרים' },
   { i:4,  ch:'מים – עלויות אספקה',        it:'יעוץ מקצועי',         src:'דיגומים · יעוץ מים' },
   { i:5,  ch:'מים – עלויות אספקה',        it:'דגימות מים',          src:'דיגומים · בדיקות מיקרוביאליות ודיגום מי שתיה' },
   { i:6,  ch:'מים – עלויות אספקה',        it:'אחרות',               src:'דיגומים · שטיפה וחיטוי' },
   { i:7,  ch:'מים – עלויות הפקה ורכישה',  it:'רכישת מים ממקורות',   src:'רכישת מים · חשבונות מקורות' },
-  { i:8,  ch:'ביוב – איסוף והולכת שפכים', it:'אנרגיה' },
+  { i:8,  ch:'ביוב – איסוף והולכת שפכים', it:'אנרגיה',              src:'מתקנים · חשמל · כל המתקנים' },
   { i:9,  ch:'ביוב – איסוף והולכת שפכים', it:'קבלני משנה רשת',      src:'מערך אחזקה · ביוב × אחזקה' },
-  { i:10, ch:'ביוב – איסוף והולכת שפכים', it:'קבלני משנה מתקנים',   src:'מתקנים · רשת ביוב · כל הסיווגים' },
+  { i:10, ch:'ביוב – איסוף והולכת שפכים', it:'קבלני משנה מתקנים',   src:'מתקנים · רשת ביוב · ללא חשמל' },
   { i:11, ch:'ביוב – איסוף והולכת שפכים', it:'חומרים' },
   { i:12, ch:'ביוב – איסוף והולכת שפכים', it:'ייעוץ מקצועי',        src:'דיגומים · יעוץ שפכי תעשייה' },
   { i:13, ch:'ביוב – איסוף והולכת שפכים', it:'אחרות' },
@@ -6908,6 +6910,8 @@ function rptCalc(y){
   const netOf=id=>(state.facilities.find(f=>f.id===id)||{}).network
   const fSum=(net,cats)=>state.fEntries.reduce((s,r)=>
     s+((Number(r.year)===y && netOf(r.facility_id)===net && cats.includes(r.category))?Number(r.amount||0):0),0)
+  const fSumCat=cats=>state.fEntries.reduce((s,r)=>
+    s+((Number(r.year)===y && cats.includes(r.category))?Number(r.amount||0):0),0)
   const wSum=cats=>state.wEntries.reduce((s,r)=>
     s+((Number(r.year)===y && cats.includes(r.category))?Number(r.amount||0):0),0)
   const water=()=>state.wBills.reduce((s,b)=>s+((Number(b.year)===y)?Number(b.net_amount||0):0),0)
@@ -6946,8 +6950,9 @@ function rptCalc(y){
   const sSum=cats=>state.smp.reduce((s,r)=>
     s+((Number(r.year)===y && cats.includes(r.category))?Number(r.amount||0):0),0)
   V[1]=mSum('water','maintenance');            V[9]=mSum('sewage','maintenance')
-  // שורות 2 ו-10 מרכזות את כל סיווגי המתקנים לפי רשת, ולכן 3, 8 ו-11 נשארות להזנה ידנית
-  V[2]=fSum('water',Object.keys(FCAT));        V[10]=fSum('sewage',Object.keys(FCAT))
+  // שורות 2 ו-10 מרכזות את סיווגי המתקנים לפי רשת, למעט החשמל שמדווח בשורה 8
+  V[2]=fSum('water',FCAT_NOEL);                V[10]=fSum('sewage',FCAT_NOEL)
+  V[8]=fSumCat(['electricity'])
   V[4]=sSum(['advw']);                         V[12]=sSum(['advs'])
   V[5]=sSum(['micro','drink']);                V[6]=sSum(['flush'])
   V[26]=sSum(['sewage'])
@@ -6990,7 +6995,8 @@ function rptRowsOf(i, y){
   const M=(sec,cat)=>(SRC={t:'מערך אחזקה',c:'kind-dev'}) && state.maint.filter(r=>Number(r.year)===y && r.sector===sec && r.category===cat)
     .forEach(r=>add(r.item_name||r.site||'אחזקה',
       [MLOC[r.locality]||r.locality, r.contractor, r.site].filter(Boolean).join(' · '), r.month, r.amount, r._fc))
-  const F=nt=>(SRC={t:'מתקנים',c:'sec-water'}) && state.fEntries.filter(r=>Number(r.year)===y && netOf(r.facility_id)===nt)
+  const F=(nt,cats)=>(SRC={t:'מתקנים',c:'sec-water'}) && state.fEntries
+    .filter(r=>Number(r.year)===y && (nt===null || netOf(r.facility_id)===nt) && (!cats || cats.includes(r.category)))
     .forEach(r=>add(r.item_name||(FCAT[r.category]||{}).t,
       [fName(r.facility_id), r.supplier, (FCAT[r.category]||{}).t].filter(Boolean).join(' · '), r.month, r.amount, r._fc))
   const S=cats=>(SRC={t:'דיגומים',c:'st-planning'}) && state.smp.filter(r=>Number(r.year)===y && cats.includes(r.category))
@@ -7026,7 +7032,8 @@ function rptRowsOf(i, y){
     })
   }
   if(i===1) M('water','maintenance');            else if(i===9)  M('sewage','maintenance')
-  else if(i===2) F('water');                     else if(i===10) F('sewage')
+  else if(i===2) F('water',FCAT_NOEL);           else if(i===10) F('sewage',FCAT_NOEL)
+  else if(i===8) F(null,['electricity'])
   else if(i===4) S(['advw']);                    else if(i===12) S(['advs'])
   else if(i===5) S(['micro','drink']);           else if(i===6)  S(['flush'])
   else if(i===26) S(['sewage'])
@@ -7241,7 +7248,9 @@ function viewReport(){
             ${l.est_manual!=null&&l.est_manual!==''?'<div class="pnum" style="font-size:10px">ידני</div>'
               :(est(r.i)!=null?`<div style="font-size:10px"><button class="linkcell pnum" data-es="${r.i}"
                  style="font-size:10px">${estSrc(r.i)||`+${growth}% על ${cur}`}</button></div>`:'')}</td>
-          <td style="font-size:11px;color:var(--ink3)">${r.src||'<span class="pnum">נתון כספים</span>'}</td>
+          <td style="font-size:11px;color:var(--ink3)">
+            <div>${r.src||'<span class="pnum">נתון כספים</span>'}</div>
+            <button class="linkcell" data-note="${r.i}" style="font-size:11px;margin-top:4px;white-space:normal;text-align:right;${l.note?'':'color:var(--ink3)'}">${l.note?esc(l.note):'הוספת הערה'}</button></td>
         </tr>`}).join('')}</tbody>
         <tfoot>
           <tr style="background:var(--line2)"><td colspan="2" style="font-weight:700;padding:9px">סה״כ עלויות תפעול (1–17)</td>
@@ -7267,7 +7276,34 @@ function viewReport(){
   appEl().querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>
     rptLineModal(plan, +b.dataset.e, est(+b.dataset.e), estWhy(+b.dataset.e)))
   appEl().querySelectorAll('[data-es]').forEach(b=>b.onclick=()=>estDetail(+b.dataset.es))
+  appEl().querySelectorAll('[data-note]').forEach(b=>b.onclick=()=>rptNoteModal(plan, +b.dataset.note))
   appEl().querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>rptDetailModal(+b.dataset.rd, +b.dataset.ry, b.dataset.rf==='1'))
+}
+
+// הערה ידנית לשורת הדוח — נרשמת לצד המקור האוטומטי ומופיעה גם ביצוא לאקסל
+function rptNoteModal(plan, idx){
+  const r=RPT.find(x=>x.i===idx)||{it:'',ch:''}
+  const l=state.rLines.find(x=>Number(x.plan_year)===plan && Number(x.idx)===idx)||{}
+  modal(`הערה · סעיף ${idx} · ${r.it}`, `
+    <div class="banner info">${r.src?`מקור הנתון: ${r.src}`:'סעיף שאינו מחושב מהמערכת'}</div>
+    <div class="field" style="margin-top:12px"><label>הערות והנחות המהנדס
+      <span class="hint">מופיע בעמודת המקור בדוח ובקובץ האקסל</span></label>
+      <textarea id="n_txt" rows="3">${esc(l.note||'')}</textarea></div>
+    <div class="form-actions"><button class="btn primary" id="save">שמירה</button><button class="btn" data-c>ביטול</button></div>`,
+  (ov,close)=>{
+    ov.querySelector('[data-c]').onclick=close
+    ov.querySelector('#save').onclick=async e=>{
+      const rec={ plan_year:plan, idx, fin_prev2:l.fin_prev2??null, fin_prev1:l.fin_prev1??null,
+        budget_cur:l.budget_cur??null, est_manual:l.est_manual??null,
+        note: ov.querySelector('#n_txt').value.trim()||null }
+      e.target.disabled=true
+      const { error } = await sb.from('budget_report').upsert(rec,{onConflict:'plan_year,idx'})
+      if(error){ e.target.disabled=false; return toast(dbErr(error),true) }
+      const i=state.rLines.findIndex(x=>Number(x.plan_year)===plan&&Number(x.idx)===idx)
+      if(i>=0) Object.assign(state.rLines[i],rec); else state.rLines.push(rec)
+      close(); toast('ההערה נשמרה'); viewReport()
+    }
+  })
 }
 
 function rptLineModal(plan, idx, auto, why){
