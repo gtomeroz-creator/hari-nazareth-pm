@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ניהול פרויקטים · הרי נצרת</title>
+<!-- אייקון הלשונית — גלגל המים של המערכת, בנייבי ובכתום של התאגיד -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23031930%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23F3F5F7%22%20stroke-width%3D%225.2%22%20stroke-linecap%3D%22round%22%3E%3Ccircle%20cx%3D%2232%22%20cy%3D%2232%22%20r%3D%2217.5%22%2F%3E%3Cpath%20d%3D%22M32.0%2037.0L32.0%2049.5M27.7%2034.5L16.8%2040.8M27.7%2029.5L16.8%2023.2M32.0%2027.0L32.0%2014.5M36.3%2029.5L47.2%2023.2M36.3%2034.5L47.2%2040.8%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23ED774F%22%20stroke-width%3D%226.2%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M32.0%2049.5L32.0%2058.0M26.6%2058.0L37.4%2058.0M16.8%2040.8L9.5%2045.0M6.8%2040.3L12.2%2049.7M16.8%2023.2L9.5%2019.0M12.2%2014.3L6.8%2023.7M32.0%2014.5L32.0%206.0M37.4%206.0L26.6%206.0M47.2%2023.2L54.5%2019.0M57.2%2023.7L51.8%2014.3M47.2%2040.8L54.5%2045.0M51.8%2049.7L57.2%2040.3%22%2F%3E%3C%2Fg%3E%3Ccircle%20cx%3D%2232%22%20cy%3D%2232%22%20r%3D%224.6%22%20fill%3D%22%23F3F5F7%22%2F%3E%3C%2Fsvg%3E">
+<meta name="theme-color" content="#031930">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;700&family=Heebo:wght@400;500;700;800&family=Assistant:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -592,7 +595,9 @@ table.zebra tbody tr:hover td{background:rgba(3,25,48,.07)}
    כי חלון שאינו פרוס על כל המסך הוא עדיין חלון שבו הטבלה נכנסת. מחלקת wide
    מוחזרת בקוד כשהטבלה רחבה מהמכל, ואז חוזרת הגלילה האופקית במקום ההדבקה. */
 .tbl-wrap.stick{overflow:visible}
-.tbl-wrap.stick thead th{position:sticky;top:var(--tbh,62px);z-index:4;box-shadow:inset 0 -1px 0 var(--line)}
+.tbl-wrap.stick thead th{position:sticky;top:calc(var(--tbh,62px) + var(--fbh,0px));z-index:4;box-shadow:inset 0 -1px 0 var(--line)}
+/* אזור הסינון כולו נדבק מתחת לסרגל העליון, וכותרת הטבלה נעצרת מתחתיו */
+.fbar{position:sticky; top:var(--tbh,62px); z-index:6; background:#FAFCFC}
 .tbl-wrap.stick.wide{overflow-x:auto}
 .tbl-wrap.stick.wide thead th{position:static;box-shadow:none}
 
@@ -616,7 +621,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '10.8'
+const VERSION = '11.0'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -1527,6 +1532,8 @@ function syncTbh(){
 }
 // האם הטבלה נכנסת ברוחב המכל שלה. אם כן — הכותרת נדבקת מתחת לסרגל העליון.
 function syncStick(){
+  const fb=document.querySelector('.fbar')
+  document.documentElement.style.setProperty('--fbh', fb ? fb.offsetHeight+'px' : '0px')
   document.querySelectorAll('.tbl-wrap.stick').forEach(w=>{
     const t=w.querySelector('table')
     w.classList.toggle('wide', !!t && t.offsetWidth > w.clientWidth + 1)
@@ -1662,6 +1669,7 @@ function viewList(){
         ${canEdit()?`<button class="btn primary" id="newProj">פרויקט חדש</button>`:''}
       </div>
 
+      <div class="fbar">
       <div class="filters">
         <span class="lbl">חיפוש</span>
         <input class="fq" id="fQ" value="${esc(fs.q||'')}" placeholder="שם מלא או חלקי · מספר פרויקט · מיקום">
@@ -1699,6 +1707,7 @@ function viewList(){
           ${Object.entries(SORTS).map(([k,t])=>`<option value="${k}" ${sortKey===k?'selected':''}>${t}</option>`).join('')}
         </select>
         ${active?`<button class="fchip" id="clearAll" style="margin-right:auto">ניקוי הסינון</button>`:''}
+      </div>
       </div>
 
       ${ps.length===0 ? `<div class="empty"><p>${all.length?'אין פרויקטים התואמים לסינון.':'עדיין אין פרויקטים במערכת.'}</p>
