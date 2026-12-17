@@ -614,7 +614,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '10.4'
+const VERSION = '10.5'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -818,7 +818,7 @@ let state = { me:null, view:'list', projectId:null, projects:[], project:null,
               smp:[], smpAcc:[], smpMissing:false, smpYear:null, smpSec:'', smpChart:null, fcS:false,
               settings:{}, allG:[], receipts:[],
               invOpen:new Set(), fundOpen:new Set(), rcpOpen:new Set(),
-              filter:{ status:'', sector:'', kind:'', loc:'', year:'', q:'', group:'sector', sort:'default' } }
+              filter:{ status:'', sector:'', kind:'', loc:'', year:'', q:'', group:'sector', sort:'progress' } }
 
 const canEdit = ()=> ['admin','editor'].includes(state.me?.role)
 const isAdmin = ()=> state.me?.role === 'admin'
@@ -1666,11 +1666,11 @@ function viewList(){
       <div class="filters">
         <span class="lbl">תחום</span>
         ${chip('sector','','הכול')}
-        ${Object.entries(SECTOR).map(([k,s])=>chip('sector',k,s.t)).join('')}
+        ${Object.entries(SECTOR).filter(([k])=>k!=='both').map(([k,s])=>chip('sector',k,s.t)).join('')}
         <span class="fsep"></span>
         <span class="lbl">סוג</span>
         ${chip('kind','','הכול')}
-        ${Object.entries(KIND).map(([k,s])=>chip('kind',k,s.t)).join('')}
+        ${Object.entries(KIND).filter(([k])=>k!=='drilling').map(([k,s])=>chip('kind',k,s.t)).join('')}
         <span class="fsep"></span>
         <span class="lbl">יישוב</span>
         <select class="fsel" id="fLoc">
