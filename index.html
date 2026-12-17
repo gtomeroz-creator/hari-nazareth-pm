@@ -625,7 +625,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '11.2'
+const VERSION = '11.3'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -3441,7 +3441,10 @@ const mAll = () => { const v=state.mRpt||''
   return state.fcM ? base.concat(fcGet('M'+v,base,mCur(),mKey).rows) : base }
 const fCur = () => { const y=[...new Set(state.fEntries.map(r=>Number(r.year)))].sort((a,b)=>b-a)
   return Number(state.facYear)||y[0]||new Date().getFullYear() }
-const fAll = () => state.fcF ? state.fEntries.concat(fcGet('F',state.fEntries,fCur(),fKey).rows) : state.fEntries
+const fAll = () => { const v=state.fRpt||''
+  const netOf = id => (state.facilities.find(f=>f.id===id)||{}).network
+  const base = v ? state.fEntries.filter(r=>fRptOk(r,v,netOf)) : state.fEntries
+  return state.fcF ? base.concat(fcGet('F'+v,base,fCur(),fKey).rows) : base }
 const wCur = () => { const y=[...new Set(state.wEntries.map(r=>Number(r.year)))].sort((a,b)=>b-a)
   return Number(state.wYear)||y[0]||new Date().getFullYear() }
 const wAll = () => state.fcW ? state.wEntries.concat(fcGet('W',state.wEntries,wCur(),wKey).rows) : state.wEntries
@@ -3970,6 +3973,19 @@ const FCAT = { electricity:{t:'חשמל',c:'kind-up'}, upkeep:{t:'אחזקה ש�
 const FCAT_ORDER = ['electricity','upkeep','debris','pest']
 // בדוח התקציב החשמל של המתקנים מדווח בשורת האנרגיה ולא בשורות קבלני המשנה
 const FCAT_NOEL = Object.keys(FCAT).filter(k=>k!=='electricity')
+// לאן כל הוצאה במתקנים נכנסת בדוח התקציב — משמש לסינון הלשונית
+const FRPT = [
+  { v:'water',  t:'שורה 2 · קבלני משנה מתקנים מים' },
+  { v:'elec',   t:'שורה 8 · אנרגיה · חשמל כל המתקנים' },
+  { v:'sewage', t:'שורה 10 · קבלני משנה מתקנים ביוב' },
+  { v:'none',   t:'ללא שיוך לשורה בדוח' }
+]
+const fRptOk = (r, v, netOf) => { if(!v) return true
+  const el = r.category==='electricity'
+  if(v==='elec') return el
+  const net = netOf(r.facility_id)
+  if(v==='none') return !el && net!=='water' && net!=='sewage'
+  return !el && net===v }
 const FNET = { water:'מים', sewage:'ביוב', store:'מחסן', other:'אחר' }
 const FNET_TAG = n => n==='water'?'sec-water':(n==='sewage'?'sec-sewage':'other')
 const fName = id => (state.facilities.find(f=>f.id===id)||{}).name || '— ללא שיוך —'
@@ -4039,8 +4055,13 @@ function viewFac(){
   const cur=Number(state.facYear)||years[0]||new Date().getFullYear()
   const mFrom=Math.min(Number(state.facFrom)||1, Number(state.facTo)||12)
   const mTo=Math.max(Number(state.facFrom)||1, Number(state.facTo)||12)
-  const FCI = state.fcF ? fcGet('F',state.fEntries,cur,fKey) : {rows:[],months:[],why:''}
-  const D = state.fcF ? state.fEntries.concat(FCI.rows) : state.fEntries
+  // הסינון חל על הטבלה, הסיכומים, הגרפים והתחזית
+  const RPT = state.fRpt||''
+  const netOf = id => (state.facilities.find(f=>f.id===id)||{}).network
+  const SRC = RPT ? state.fEntries.filter(r=>fRptOk(r,RPT,netOf)) : state.fEntries
+  const rptLab = (FRPT.find(o=>o.v===RPT)||{}).t||''
+  const FCI = state.fcF ? fcGet('F'+RPT,SRC,cur,fKey) : {rows:[],months:[],why:''}
+  const D = state.fcF ? SRC.concat(FCI.rows) : SRC
   const rows=D.filter(r=>Number(r.year)===cur && Number(r.month)>=mFrom && Number(r.month)<=mTo)
   const period = mFrom===1&&mTo===12 ? `כל ${cur}` : (mFrom===mTo?`${MONTHS[mFrom-1]} ${cur}`:`${MONTHS[mFrom-1]}–${MONTHS[mTo-1]} ${cur}`)
   const months=MONTHS.map((m,i)=>i+1).filter(m=>m>=mFrom&&m<=mTo)
@@ -4071,8 +4092,12 @@ function viewFac(){
     ${tab==='upkeep'?`
     <div class="card">
       <div class="card-h">
-        <h2>רישום חשבוניות</h2><span class="pnum">${period} · ${n0(state.facilities.length)} מתקנים</span>
+        <h2>רישום חשבוניות</h2><span class="pnum">${period}${rptLab?' · '+rptLab:` · ${n0(state.facilities.length)} מתקנים`}</span>
         <div class="spacer"></div>
+        <select class="fsel" id="fRpt" title="סעיף בדוח התקציב">
+          <option value="">כל הסעיפים בדוח</option>
+          ${FRPT.map(o=>`<option value="${o.v}" ${o.v===RPT?'selected':''}>${o.t}</option>`).join('')}
+        </select>
         <select class="fsel" id="fYear">${(years.length?years:[cur]).map(y=>`<option value="${y}" ${y===cur?'selected':''}>${y}</option>`).join('')}</select>
         <select class="fsel" id="fFrom">${MONTHS.map((m,i)=>`<option value="${i+1}" ${i+1===mFrom?'selected':''}>מ־${m}</option>`).join('')}</select>
         <select class="fsel" id="fTo">${MONTHS.map((m,i)=>`<option value="${i+1}" ${i+1===mTo?'selected':''}>עד ${m}</option>`).join('')}</select>
@@ -4162,6 +4187,7 @@ function viewFac(){
   const _bk=document.getElementById('back'); if(_bk) _bk.onclick=()=>{ state.view='list'; refresh() }
   appEl().querySelectorAll('.stab').forEach(b=>b.onclick=()=>{ state.facTab=b.dataset.t; viewFac() })
   const on=(id,fn,ev='onclick')=>{ const el=document.getElementById(id); if(el) el[ev]=fn }
+  on('fRpt', e=>{ state.fRpt=e.target.value; viewFac() },'onchange')
   on('fYear',e=>{ state.facYear=e.target.value; viewFac() },'onchange')
   on('fFrom',e=>{ state.facFrom=e.target.value; viewFac() },'onchange')
   on('fTo',  e=>{ state.facTo=e.target.value;   viewFac() },'onchange')
@@ -4181,7 +4207,8 @@ function facMonthDetail(year, month, facId, mFrom, mTo){
   const inPeriod=r=>month!=null ? Number(r.month)===month
                  : (Number(r.month)>=(mFrom||1) && Number(r.month)<=(mTo||12))
   const draw=()=>{
-    const rows=state.fEntries.filter(r=>Number(r.year)===year && inPeriod(r)
+    const netOf2 = id => (state.facilities.find(f=>f.id===id)||{}).network
+    const rows=state.fEntries.filter(r=>fRptOk(r, state.fRpt||'', netOf2)).filter(r=>Number(r.year)===year && inPeriod(r)
         && (!facId || (r.facility_id||'none')===facId))
       .sort((a,b)=>(Number(a.month)-Number(b.month)) || fName(a.facility_id).localeCompare(fName(b.facility_id),'he'))
     const t=rows.reduce((s,r)=>s+Number(r.amount||0),0)
