@@ -614,7 +614,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '10.3'
+const VERSION = '10.4'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -8947,6 +8947,11 @@ function projectModal(p=null){
       <div class="hint" id="numHint"></div>
     </div>
 
+    <div class="field" style="margin-top:14px">
+      <label>מספר פרויקט בפריורטי <span class="hint">המספר שבו הפרויקט מנוהל בתוכנת פריורטי · אינו חובה</span></label>
+      <input id="f_pri" value="${esc(v.priority_number||'')}" style="font-variant-numeric:tabular-nums">
+    </div>
+
     <div class="grid3" style="margin-top:14px">
       <div class="field"><label>סטטוס</label><select id="f_st">${Object.entries(STATUS).map(([k,s])=>`<option value="${k}" ${v.status===k?'selected':''}>${s.t}</option>`).join('')}</select></div>
       <div class="field"><label>אומדן עבודות הנדסיות <span class="hint">ללא מע״מ · בסיס לאחוזים</span></label><input id="f_est" type="number" step="0.01" value="${v.estimate??''}"></div>
@@ -9103,6 +9108,7 @@ function projectModal(p=null){
           eng_code: Q('f_eng').value || null,
           locality: Q('f_loc').value || null,
           location_detail: Q('f_locd').value.trim() || null,
+          priority_number: Q('f_pri').value.trim() || null,
           plan_year: num(Q('f_year').value),
           serial_no: num(Q('f_ser').value),
           group_id: gid,
