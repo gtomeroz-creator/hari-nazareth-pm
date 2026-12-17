@@ -598,7 +598,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '10.0'
+const VERSION = '10.1'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -1086,7 +1086,9 @@ async function loadProjects(){
       })
     })
     p._c={ base:bi.value, src:bi.source, planned:planned*(1+VAT), submitted:submitted*(1+VAT),
-           byYear, parties:list.length }
+           byYear, parties:list.length,
+           baseName: bi.party ? bi.party.name : null,
+           baseMore: Math.max(0, ((bi.parties||[]).length)-1) }
   })
 }
 
@@ -1628,9 +1630,14 @@ function viewList(){
             const cum=subTo(p), inY=subIn(p)
             const prog = c.planned ? (cum/c.planned)*100 : 0
             const rem = remOf(p)
+            // מתחת לשם ולמספר: מיקום הפרויקט, ושם הקבלן המבצע אם כבר נבחר
+            const subBits=[]
+            if(p.location_detail) subBits.push(esc(p.location_detail))
+            if(c.baseName) subBits.push(`<span style="color:var(--ink2)">קבלן: ${esc(c.baseName)}${c.baseMore?` ועוד ${c.baseMore}`:''}</span>`)
+            const sub=subBits.join(' · ')
             return `<tr class="${state.cleaning?'':'click'} row-${p.status||'planning'} ${gcls(i)}" data-id="${p.id}">
               ${state.cleaning?`<td><input type="checkbox" data-del="${p.id}" style="width:16px;height:16px"></td>`:''}
-              <td><div class="pname">${esc(p.name)}</div><div class="pnum" title="מפתח קיבוץ: ${esc(gkey(p).slice(1))}">${esc(p.project_number||'')} · ${c.parties} גורמים</div></td>
+              <td><div class="pname">${esc(p.name)}</div><div class="pnum" title="מפתח קיבוץ: ${esc(gkey(p).slice(1))}">${esc(p.project_number||'')} · ${c.parties} גורמים</div>${sub?`<div class="pnum" style="margin-top:2px">${sub}</div>`:''}</td>
               <td>${LOCALITY[p.locality]?`<span class="tag loc sm">${LOCALITY[p.locality]}</span>`:'<span class="pnum">—</span>'}</td>
               <td style="white-space:nowrap">
                 ${sec?`<span class="tag ${sec.c} sm">${sec.t}</span>`:'<span class="pnum">—</span>'}
