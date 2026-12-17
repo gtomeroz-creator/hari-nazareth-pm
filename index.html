@@ -511,7 +511,7 @@ a{color:var(--brand-dk)}
 /* סרגל עליון */
 .tbtn{background:rgba(255,255,255,.10); border-color:rgba(255,255,255,.18); color:#DCE5ED; border-radius:999px}
 .tbtn:hover{background:rgba(255,255,255,.18); color:#fff}
-.tbtn.on{background:var(--brand); border-color:var(--brand); color:#fff; box-shadow:0 2px 8px rgba(0,0,0,.22)}
+.tbtn.on{background:var(--brand); border-color:var(--brand); color:var(--brand-ink); font-weight:700; box-shadow:0 2px 8px rgba(0,0,0,.22)}
 .dz{border:1.5px dashed var(--line); border-radius:9px; padding:12px 14px; text-align:center; cursor:pointer;
     background:var(--line2); display:flex; flex-direction:column; gap:2px; transition:.12s}
 .dz b{font-size:13px; color:var(--ink)}
@@ -520,7 +520,7 @@ a{color:var(--brand-dk)}
 .dz.over{border-color:var(--brand); background:rgba(237,119,79,.10)}
 .dz.has{border-style:solid; border-color:var(--ok); background:rgba(94,117,64,.08)}
 .dzhide{display:none}
-.tbtn.on:hover{background:var(--brand); color:#fff}
+.tbtn.on:hover{background:var(--brand); color:var(--brand-ink)}
 .tbtn .badge{background:var(--brand); color:var(--brand-ink)}
 .topbar .sub,.topbar .who,.conn{color:#9FB2C4}
 .conn{background:rgba(255,255,255,.10)}
@@ -588,11 +588,13 @@ table.zebra tbody tr:hover td{background:rgba(3,25,48,.07)}
   cursor:pointer;text-align:right;font:inherit;min-height:36px}
 .qopt:hover{background:var(--line2)}
 .qopt.on{background:var(--brand-soft)}
-/* הכותרת נדבקת רק כשהטבלה נכנסת ברוחב המסך. במסך צר ממילא צריך גלילה אופקית */
-@media(min-width:1360px){
-  .tbl-wrap.stick{overflow:visible}
-  .tbl-wrap.stick thead th{position:sticky;top:var(--tbh,62px);z-index:4;box-shadow:inset 0 -1px 0 var(--line)}
-}
+/* הכותרת נדבקת כל עוד הטבלה נכנסת ברוחב שיש לה — נמדד בפועל ולא לפי רוחב המסך,
+   כי חלון שאינו פרוס על כל המסך הוא עדיין חלון שבו הטבלה נכנסת. מחלקת wide
+   מוחזרת בקוד כשהטבלה רחבה מהמכל, ואז חוזרת הגלילה האופקית במקום ההדבקה. */
+.tbl-wrap.stick{overflow:visible}
+.tbl-wrap.stick thead th{position:sticky;top:var(--tbh,62px);z-index:4;box-shadow:inset 0 -1px 0 var(--line)}
+.tbl-wrap.stick.wide{overflow-x:auto}
+.tbl-wrap.stick.wide thead th{position:static;box-shadow:none}
 
 /* השלמות גוון */
 .tag.designer{background:#E7EBEF;color:#2C3E50}
@@ -614,7 +616,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '10.7'
+const VERSION = '10.8'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -1521,6 +1523,14 @@ function quickMenu(btn, field, id){
 function syncTbh(){
   const tb=document.querySelector('.topbar')
   if(tb) document.documentElement.style.setProperty('--tbh', tb.offsetHeight+'px')
+  syncStick()
+}
+// האם הטבלה נכנסת ברוחב המכל שלה. אם כן — הכותרת נדבקת מתחת לסרגל העליון.
+function syncStick(){
+  document.querySelectorAll('.tbl-wrap.stick').forEach(w=>{
+    const t=w.querySelector('table')
+    w.classList.toggle('wide', !!t && t.offsetWidth > w.clientWidth + 1)
+  })
 }
 window.addEventListener('resize', syncTbh)
 
