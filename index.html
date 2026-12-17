@@ -578,6 +578,21 @@ table.zebra tbody tr:hover td{background:rgba(3,25,48,.07)}
 .grp:not(.grp-last) td{border-bottom-color:rgba(237,119,79,.40)}
 .grp .pname::before{color:var(--brand)}
 
+/* שינוי מהיר מהרשימה · כותרת טבלה נדבקת */
+.qbtn{background:none;border:0;padding:0;margin:0;font:inherit;cursor:pointer;line-height:inherit}
+.qbtn:hover .tag{box-shadow:0 0 0 2px var(--line-strong)}
+.qbtn:hover .pnum{color:var(--ink2);text-decoration:underline}
+.qmenu{position:absolute;z-index:300;background:var(--surface);border:1px solid var(--line);border-radius:14px;
+  box-shadow:0 14px 36px rgba(3,25,48,.18);padding:6px;display:flex;flex-direction:column;gap:2px;min-width:152px}
+.qopt{display:flex;align-items:center;gap:8px;background:none;border:0;border-radius:10px;padding:7px 10px;
+  cursor:pointer;text-align:right;font:inherit;min-height:36px}
+.qopt:hover{background:var(--line2)}
+.qopt.on{background:var(--brand-soft)}
+@media(min-width:1100px){
+  .tbl-wrap.stick{overflow:visible}
+  .tbl-wrap.stick thead th{position:sticky;top:var(--tbh,62px);z-index:4;box-shadow:inset 0 -1px 0 var(--line)}
+}
+
 /* השלמות גוון */
 .tag.designer{background:#E7EBEF;color:#2C3E50}
 .tag.copyshop{background:#F0EAE2;color:#6B4F33}
@@ -598,7 +613,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '10.1'
+const VERSION = '10.2'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -1455,6 +1470,59 @@ function guaranteeModalList(){
   })
 }
 
+/* ═══════════ שינוי מהיר מרשימת הפרויקטים ═══════════
+   לחיצה על תגית היישוב, התחום או השלב פותחת בורר קצר ומעדכנת מיד,
+   בלי להיכנס לכרטיס הפרויקט. */
+const QLBL  = { locality:'היישוב', sector:'התחום', status:'השלב' }
+const QOPTS = {
+  locality: ()=>Object.entries(LOCALITY).map(([k,t])=>[k,t,'loc']),
+  sector:   ()=>Object.entries(SECTOR).map(([k,v])=>[k,v.t,v.c]),
+  status:   ()=>Object.entries(STATUS).map(([k,v])=>[k,v.t,v.c])
+}
+function closeQMenu(){ document.querySelectorAll('.qmenu').forEach(x=>x.remove()) }
+function quickMenu(btn, field, id){
+  const prev=document.querySelector('.qmenu'), tag=field+':'+id
+  closeQMenu()
+  if(prev && prev.dataset.for===tag) return   // לחיצה שנייה על אותה תגית סוגרת
+  const p=state.projects.find(x=>x.id===id); if(!p) return
+  const m=document.createElement('div')
+  m.className='qmenu'; m.dataset.for=tag
+  m.innerHTML=QOPTS[field]().map(([k,t,c])=>
+    `<button type="button" class="qopt${k===p[field]?' on':''}" data-k="${k}"><span class="tag ${c} sm">${t}</span></button>`).join('')
+  document.body.appendChild(m)
+  const r=btn.getBoundingClientRect()
+  // נפתח כלפי מטה, אלא אם אין מקום — ולא כלפי מעלה אם יכסה את הסרגל העליון
+  const tbh=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tbh'))||62
+  const below = (r.bottom + m.offsetHeight + 8 < window.innerHeight) || (r.top - m.offsetHeight - 6 < tbh + 8)
+  m.style.top  = ((below ? r.bottom+6 : r.top-m.offsetHeight-6) + window.scrollY) + 'px'
+  m.style.left = (Math.max(8, r.right - m.offsetWidth) + window.scrollX) + 'px'
+  m.querySelectorAll('.qopt').forEach(o=>o.onclick=async ev=>{
+    ev.stopPropagation()
+    const k=o.dataset.k
+    closeQMenu()
+    if(k===p[field]) return
+    const upd={ [field]:k }
+    // מספר הפרויקט נבנה מקוד היישוב. אם הוא המספר האוטומטי — הוא נבנה מחדש
+    if(field==='locality' && p.project_number && p.project_number===buildProjectNumber(p))
+      upd.project_number = buildProjectNumber({...p, locality:k})
+    const { error } = await sb.from('projects').update(upd).eq('id',id)
+    if(error) return toast(dbErr(error), true)
+    Object.assign(p, upd)
+    toast(`${QLBL[field]} עודכן${upd.project_number?' · מספר הפרויקט נבנה מחדש':''}`)
+    viewList()
+  })
+  setTimeout(()=>{
+    document.addEventListener('click', closeQMenu, { once:true })
+    document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeQMenu() }, { once:true })
+  }, 0)
+}
+// גובה הסרגל העליון, כדי שכותרת הטבלה תיעצר בדיוק מתחתיו
+function syncTbh(){
+  const tb=document.querySelector('.topbar')
+  if(tb) document.documentElement.style.setProperty('--tbh', tb.offsetHeight+'px')
+}
+window.addEventListener('resize', syncTbh)
+
 function viewList(){
   const all=state.projects
   const fs=state.filter
@@ -1475,7 +1543,10 @@ function viewList(){
   // שנת הדיווח קובעת את עמודות החשבונות והתחזית. ברירת המחדל: השנה הנוכחית.
   const nowY=new Date().getFullYear()
   const RY=Number(fs.rptYear)||nowY
-  const rYears=[...new Set([...years, nowY, nowY+1, RY])].sort((a,b)=>b-a)
+  // שנות הדיווח: שנות התוכנית, השנים שיש בהן חשבונות, ושנתיים אחורה וקדימה
+  const subY=[].concat(...all.map(x=>Object.keys(x._c?.byYear||{}).map(Number)))
+  const rYears=[...new Set([...years, ...subY, nowY-2, nowY-1, nowY, nowY+1, RY])]
+    .filter(y=>y>=2020 && y<=nowY+2).sort((a,b)=>b-a)
   const subTo=p=>Object.entries((p._c&&p._c.byYear)||{}).reduce((s,[y,v])=>s+(Number(y)<=RY?Number(v):0),0)
   const subIn=p=>Number(((p._c&&p._c.byYear)||{})[RY]||0)
   // כל מה שהוגש עד היום, לכל השנים — ממנו נגזרת היתרה שטרם בוצעה
@@ -1499,7 +1570,7 @@ function viewList(){
 
   // מיון, תוך שמירה על פרויקטים מאותה קבוצה צמודים זה לזה
   const SORTS={ default:'ברירת מחדל', progress:'אחוז ביצוע', cost:'עלות', name:'שם' }
-  const sortKey=fs.sort||'default'
+  const sortKey=fs.sort||'progress'
   const keyOf=p=>{
     const c=p._c||{}
     if(sortKey==='progress') return c.planned?(c.submitted/c.planned)*100:-1
@@ -1531,6 +1602,10 @@ function viewList(){
     })
     ps.length=0; ps.push(...out)
   }
+  // תגית שניתן ללחוץ עליה כדי לשנות ישירות מהרשימה
+  const qt=(f,html,id)=> canEdit()
+    ? `<button type="button" class="qbtn" data-q="${f}" data-qid="${id}" title="לחיצה לשינוי">${html}</button>`
+    : html
   // סימון גבולות הקבוצה לכל שורה
   const gcls=i=>{
     if(!inGroup(ps[i])) return ''
@@ -1617,7 +1692,7 @@ function viewList(){
 
       ${ps.length===0 ? `<div class="empty"><p>${all.length?'אין פרויקטים התואמים לסינון.':'עדיין אין פרויקטים במערכת.'}</p>
         ${all.length?`<button class="btn" id="clearF">ניקוי הסינון</button>`:(canEdit()?`<button class="btn primary" id="newProj2">הוספת הפרויקט הראשון</button>`:'')}</div>` : `
-        <div class="tbl-wrap"><table>
+        <div class="tbl-wrap stick"><table>
           <thead><tr>${state.cleaning?'<th style="width:36px"></th>':''}<th>פרויקט</th><th>יישוב</th><th>תחום</th><th>שלב</th>
             <th>אומדן כולל</th><th>הוגש עד ${RY}</th><th>הוגש ב-${RY}</th><th>אחוז ביצוע</th>
             <th>תחזית ${RY+1}</th><th>תחזית ${RY+2}</th><th></th></tr></thead>
@@ -1638,12 +1713,12 @@ function viewList(){
             return `<tr class="${state.cleaning?'':'click'} row-${p.status||'planning'} ${gcls(i)}" data-id="${p.id}">
               ${state.cleaning?`<td><input type="checkbox" data-del="${p.id}" style="width:16px;height:16px"></td>`:''}
               <td><div class="pname">${esc(p.name)}</div><div class="pnum" title="מפתח קיבוץ: ${esc(gkey(p).slice(1))}">${esc(p.project_number||'')} · ${c.parties} גורמים</div>${sub?`<div class="pnum" style="margin-top:2px">${sub}</div>`:''}</td>
-              <td>${LOCALITY[p.locality]?`<span class="tag loc sm">${LOCALITY[p.locality]}</span>`:'<span class="pnum">—</span>'}</td>
+              <td>${qt('locality', LOCALITY[p.locality]?`<span class="tag loc sm">${LOCALITY[p.locality]}</span>`:'<span class="pnum">—</span>', p.id)}</td>
               <td style="white-space:nowrap">
-                ${sec?`<span class="tag ${sec.c} sm">${sec.t}</span>`:'<span class="pnum">—</span>'}
+                ${qt('sector', sec?`<span class="tag ${sec.c} sm">${sec.t}</span>`:'<span class="pnum">—</span>', p.id)}
                 ${kd?`<span class="tag ${kd.c} sm" style="margin-right:4px">${kd.t}</span>`:''}
               </td>
-              <td><span class="tag ${st.c}">${st.t}</span></td>
+              <td>${qt('status', `<span class="tag ${st.c}">${st.t}</span>`, p.id)}</td>
               <td class="money num" style="color:${over?'var(--danger)':'inherit'}">${c.planned?ils(c.planned):'—'}</td>
               <td class="money num">${cum?ils(cum):'<span class="pnum">—</span>'}</td>
               <td class="money num">${inY?ils(inY):'<span class="pnum">—</span>'}</td>
@@ -1680,6 +1755,8 @@ function viewList(){
   const gu=document.getElementById('goUsers'); if(gu) gu.onclick=()=>{ state.view='users'; refresh() }
   const gd=document.getElementById('gDetail'); if(gd) gd.onclick=guaranteeModalList
   appEl().querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>go(Number(tr.dataset.id)))
+  appEl().querySelectorAll('[data-q]').forEach(b=>b.onclick=e=>{
+    e.stopPropagation(); quickMenu(b, b.dataset.q, Number(b.dataset.qid)) })
   const ry=document.getElementById('fRYear')
   if(ry) ry.onchange=e=>{ state.filter.rptYear=e.target.value
     if(state.filter.year) state.filter.year=e.target.value
@@ -1737,6 +1814,7 @@ function viewList(){
     sq.oninput=()=>{ state._qFocus=true; state.filter={...fs,q:sq.value}; viewList() }
     if(state._qFocus){ sq.focus(); sq.setSelectionRange(sq.value.length, sq.value.length) }
   }
+  syncTbh()
 }
 
 /* ═══════════ צנרת הפרויקט · קיים, מתוכנן ובפועל ═══════════
