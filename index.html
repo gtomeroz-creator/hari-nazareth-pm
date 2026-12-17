@@ -588,7 +588,8 @@ table.zebra tbody tr:hover td{background:rgba(3,25,48,.07)}
   cursor:pointer;text-align:right;font:inherit;min-height:36px}
 .qopt:hover{background:var(--line2)}
 .qopt.on{background:var(--brand-soft)}
-@media(min-width:1100px){
+/* הכותרת נדבקת רק כשהטבלה נכנסת ברוחב המסך. במסך צר ממילא צריך גלילה אופקית */
+@media(min-width:1360px){
   .tbl-wrap.stick{overflow:visible}
   .tbl-wrap.stick thead th{position:sticky;top:var(--tbh,62px);z-index:4;box-shadow:inset 0 -1px 0 var(--line)}
 }
@@ -613,7 +614,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '10.2'
+const VERSION = '10.3'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -1694,7 +1695,7 @@ function viewList(){
         ${all.length?`<button class="btn" id="clearF">ניקוי הסינון</button>`:(canEdit()?`<button class="btn primary" id="newProj2">הוספת הפרויקט הראשון</button>`:'')}</div>` : `
         <div class="tbl-wrap stick"><table>
           <thead><tr>${state.cleaning?'<th style="width:36px"></th>':''}<th>פרויקט</th><th>יישוב</th><th>תחום</th><th>שלב</th>
-            <th>אומדן כולל</th><th>הוגש עד ${RY}</th><th>הוגש ב-${RY}</th><th>אחוז ביצוע</th>
+            <th>אומדן כולל</th><th>הוגש עד סוף ${RY-1}</th><th>הוגש ב-${RY}</th><th>ביצוע מצטבר</th><th>אחוז ביצוע</th>
             <th>תחזית ${RY+1}</th><th>תחזית ${RY+2}</th><th></th></tr></thead>
           <tbody>${ps.map((p,i)=>{
             const c=p._c||{base:0,src:'estimate',planned:0,submitted:0,parties:0}
@@ -1703,6 +1704,7 @@ function viewList(){
             const frame=Number(p.total_budget_with_tax||0)
             const over=frame && c.planned>frame
             const cum=subTo(p), inY=subIn(p)
+            const prevY=cum-inY   // subTo כולל את שנת הדיווח, ולכן הקודמות הן ההפרש
             const prog = c.planned ? (cum/c.planned)*100 : 0
             const rem = remOf(p)
             // מתחת לשם ולמספר: מיקום הפרויקט, ושם הקבלן המבצע אם כבר נבחר
@@ -1720,8 +1722,9 @@ function viewList(){
               </td>
               <td>${qt('status', `<span class="tag ${st.c}">${st.t}</span>`, p.id)}</td>
               <td class="money num" style="color:${over?'var(--danger)':'inherit'}">${c.planned?ils(c.planned):'—'}</td>
-              <td class="money num">${cum?ils(cum):'<span class="pnum">—</span>'}</td>
+              <td class="money num">${prevY?ils(prevY):'<span class="pnum">—</span>'}</td>
               <td class="money num">${inY?ils(inY):'<span class="pnum">—</span>'}</td>
+              <td class="money num" style="font-weight:700;color:var(--ink)">${cum?ils(cum):'<span class="pnum">—</span>'}</td>
               <td>${c.planned?`<div class="prog"><i style="width:${Math.min(100,prog)}%"></i></div><div class="pnum" style="margin-top:3px">${prog.toFixed(0)}%</div>`:'<span class="pnum">—</span>'}</td>
               ${[RY+1,RY+2].map(fy=>{ const v=ovOf(p,fy)
                 return `<td class="money num">${canEdit()
