@@ -503,7 +503,7 @@ a{color:var(--brand-dk)}
 .btn,.btn.xs{border-radius:999px}
 .btn.primary{background:var(--brand); border-color:var(--brand); color:var(--brand-ink); font-weight:700}
 .btn.primary:hover{background:var(--brand-dk); border-color:var(--brand-dk); color:#fff}
-.tag{border-radius:999px; padding:4px 11px}
+.tag{border-radius:999px; padding:4px 11px; white-space:nowrap}
 .modal{border-radius:18px}
 .gate-box{border-radius:20px}
 .pend-banner,.galert,.banner,.toast{border-radius:16px}
@@ -614,7 +614,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '10.5'
+const VERSION = '10.6'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -1694,9 +1694,9 @@ function viewList(){
       ${ps.length===0 ? `<div class="empty"><p>${all.length?'אין פרויקטים התואמים לסינון.':'עדיין אין פרויקטים במערכת.'}</p>
         ${all.length?`<button class="btn" id="clearF">ניקוי הסינון</button>`:(canEdit()?`<button class="btn primary" id="newProj2">הוספת הפרויקט הראשון</button>`:'')}</div>` : `
         <div class="tbl-wrap stick"><table>
-          <thead><tr>${state.cleaning?'<th style="width:36px"></th>':''}<th>פרויקט</th><th>יישוב</th><th>תחום</th><th>שלב</th>
+          <thead><tr>${state.cleaning?'<th style="width:36px"></th>':''}<th style="width:100%">פרויקט</th><th>יישוב</th><th>תחום</th><th>שלב</th>
             <th>אומדן כולל</th><th>הוגש עד סוף ${RY-1}</th><th>הוגש ב-${RY}</th><th>ביצוע מצטבר</th><th>אחוז ביצוע</th>
-            <th>תחזית ${RY+1}</th><th>תחזית ${RY+2}</th><th></th></tr></thead>
+            <th>תחזית ${RY+1}</th><th>תחזית ${RY+2}</th></tr></thead>
           <tbody>${ps.map((p,i)=>{
             const c=p._c||{base:0,src:'estimate',planned:0,submitted:0,parties:0}
             const st=STATUS[p.status]||STATUS.planning
@@ -1716,10 +1716,10 @@ function viewList(){
               ${state.cleaning?`<td><input type="checkbox" data-del="${p.id}" style="width:16px;height:16px"></td>`:''}
               <td><div class="pname">${esc(p.name)}</div><div class="pnum" title="מפתח קיבוץ: ${esc(gkey(p).slice(1))}">${esc(p.project_number||'')} · ${c.parties} גורמים</div>${sub?`<div class="pnum" style="margin-top:2px">${sub}</div>`:''}</td>
               <td>${qt('locality', LOCALITY[p.locality]?`<span class="tag loc sm">${LOCALITY[p.locality]}</span>`:'<span class="pnum">—</span>', p.id)}</td>
-              <td style="white-space:nowrap">
+              <td><div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">
                 ${qt('sector', sec?`<span class="tag ${sec.c} sm">${sec.t}</span>`:'<span class="pnum">—</span>', p.id)}
-                ${kd?`<span class="tag ${kd.c} sm" style="margin-right:4px">${kd.t}</span>`:''}
-              </td>
+                ${kd?`<span class="tag ${kd.c} sm">${kd.t}</span>`:''}
+              </div></td>
               <td>${qt('status', `<span class="tag ${st.c}">${st.t}</span>`, p.id)}</td>
               <td class="money num" style="color:${over?'var(--danger)':'inherit'}">${c.planned?ils(c.planned):'—'}</td>
               <td class="money num">${prevY?ils(prevY):'<span class="pnum">—</span>'}</td>
@@ -1731,7 +1731,6 @@ function viewList(){
                   ?`<button class="linkcell" data-fc="${p.id}" data-fy="${fy}">${v?ils(v):'הזנה'}</button>`
                   :(v?ils(v):'<span class="pnum">—</span>')}
                   ${v&&rem?`<div class="pnum" style="font-size:11px">${(v/rem*100).toFixed(0)}% מהיתרה</div>`:''}</td>`}).join('')}
-              <td class="act">${state.cleaning?'':'<button class="btn sm">פתיחה</button>'}</td>
             </tr>`}).join('')}</tbody>
         </table></div>
         ${state.cleaning?`<div style="padding:12px 16px;border-top:1px solid var(--line);background:var(--danger-soft);display:flex;align-items:center;gap:12px;flex-wrap:wrap">
