@@ -598,8 +598,12 @@ table.zebra tbody tr:hover td{background:rgba(3,25,48,.07)}
 .tbl-wrap.stick thead th{position:sticky;top:calc(var(--tbh,62px) + var(--fbh,0px));z-index:4;box-shadow:inset 0 -1px 0 var(--line)}
 /* אזור הסינון כולו נדבק מתחת לסרגל העליון, וכותרת הטבלה נעצרת מתחתיו */
 .fbar{position:sticky; top:var(--tbh,62px); z-index:6; background:#FAFCFC}
-.tbl-wrap.stick.wide{overflow-x:auto}
-.tbl-wrap.stick.wide thead th{position:static;box-shadow:none}
+/* טבלה שאינה נכנסת ברוחב מתהדקת מעט — גופן וריווח קטנים יותר — במקום לוותר
+   על ההקפאה. כך הכותרת נשארת קבועה גם בלי סינון וגם בחלון צר. */
+.tbl-wrap.stick.tight table{font-size:13px}
+.tbl-wrap.stick.tight thead th{padding:9px 8px}
+.tbl-wrap.stick.tight tbody td{padding:9px 8px}
+.tbl-wrap.stick.tight .pnum{font-size:11.5px}
 
 /* השלמות גוון */
 .tag.designer{background:#E7EBEF;color:#2C3E50}
@@ -621,7 +625,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '11.0'
+const VERSION = '11.1'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -1535,8 +1539,9 @@ function syncStick(){
   const fb=document.querySelector('.fbar')
   document.documentElement.style.setProperty('--fbh', fb ? fb.offsetHeight+'px' : '0px')
   document.querySelectorAll('.tbl-wrap.stick').forEach(w=>{
-    const t=w.querySelector('table')
-    w.classList.toggle('wide', !!t && t.offsetWidth > w.clientWidth + 1)
+    const t=w.querySelector('table'); if(!t) return
+    w.classList.remove('tight')
+    if(t.offsetWidth > w.clientWidth + 1) w.classList.add('tight')
   })
 }
 window.addEventListener('resize', syncTbh)
