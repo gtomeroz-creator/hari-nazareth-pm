@@ -625,7 +625,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '11.1'
+const VERSION = '11.2'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -755,6 +755,21 @@ const MCAT = { maintenance:{t:'אחזקה',c:'other'}, levy:{t:'היטלים',c:
                development:{t:'פיתוח',c:'kind-dev'}, upgrade:{t:'שיקום ושדרוג',c:'kind-up'} }
 const MCAT_MAIN = ['maintenance','levy','investment']
 const MSEC = { water:'מים', sewage:'ביוב', none:'לא מסווג' }
+// לאן כל צירוף של תחום וסיווג נכנס בדוח התקציב — משמש לסינון מערך האחזקה
+const MRPT = [
+  { v:'water|maintenance',  t:'שורה 1 · קבלני משנה רשת מים' },
+  { v:'sewage|maintenance', t:'שורה 9 · קבלני משנה רשת ביוב' },
+  { v:'water|investment',   t:'שורה 20 · שיקום תשתיות מים' },
+  { v:'sewage|investment',  t:'שורה 21 · שיקום תשתיות ביוב' },
+  { v:'water|levy',         t:'שורה 22 · פיתוח תשתיות מים' },
+  { v:'sewage|levy',        t:'שורה 23 · פיתוח תשתיות ביוב' },
+  { v:'none',               t:'ללא שיוך לשורה בדוח' }
+]
+const mRptOk = (r, v) => { if(!v) return true
+  const c = r.category||'maintenance'
+  // שורה שאין לה תחום, או שסיווגה אינו אחד השלושה, אינה נכנסת לאף שורה בדוח
+  if(v==='none') return !(r.sector==='water'||r.sector==='sewage') || !MCAT_MAIN.includes(c)
+  const p=v.split('|'); return r.sector===p[0] && c===p[1] }
 const MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר']
 
 // קודי הדיווח לרשות המים — מרכיבים את מספר הפרויקט
@@ -3088,14 +3103,18 @@ function viewMaint(){
   const mFrom=Math.min(Number(state.maintFrom)||1, Number(state.maintTo)||12)
   const mTo=Math.max(Number(state.maintFrom)||1, Number(state.maintTo)||12)
   const inRange=r=>Number(r.month)>=mFrom && Number(r.month)<=mTo
-  const FCI = state.fcM ? fcGet('M',state.maint,cur,mKey) : {rows:[],months:[],why:''}
-  const D = state.fcM ? state.maint.concat(FCI.rows) : state.maint
+  // הסינון חל על כל מה שבלשונית — הטבלה, הסיכומים, הגרפים והתחזית
+  const RPT = state.mRpt||''
+  const SRC = RPT ? state.maint.filter(r=>mRptOk(r,RPT)) : state.maint
+  const rptLab = (MRPT.find(o=>o.v===RPT)||{}).t||''
+  const FCI = state.fcM ? fcGet('M'+RPT,SRC,cur,mKey) : {rows:[],months:[],why:''}
+  const D = state.fcM ? SRC.concat(FCI.rows) : SRC
   const A=maintAgg(D.filter(inRange))
   const Y=A[cur]||{_t:0,_m:{},loc:{}}
   const months=MONTHS.map((m,i)=>i+1).filter(m=>m>=mFrom&&m<=mTo)
   const lastMonth=Math.max(0,...Object.keys(Y._m).map(Number))
   const prevYears=years.filter(y=>y<cur).slice(0,3)
-  const hasPrev=state.maint.some(r=>Number(r.year)===cur-1)
+  const hasPrev=SRC.some(r=>Number(r.year)===cur-1)
   const period = mFrom===1&&mTo===12 ? `כל ${cur}`
                : (mFrom===mTo ? `${MONTHS[mFrom-1]} ${cur}` : `${MONTHS[mFrom-1]}–${MONTHS[mTo-1]} ${cur}`)
 
@@ -3118,8 +3137,12 @@ function viewMaint(){
     <div class="card">
       <div class="card-h">
         <h2>מערך אחזקה</h2>
-        <span class="pnum">${period}</span>
+        <span class="pnum">${period}${rptLab?' · '+rptLab:''}</span>
         <div class="spacer"></div>
+        <select class="fsel" id="mRpt" title="סעיף בדוח התקציב">
+          <option value="">כל הסעיפים בדוח</option>
+          ${MRPT.map(o=>`<option value="${o.v}" ${o.v===RPT?'selected':''}>${o.t}</option>`).join('')}
+        </select>
         <select class="fsel" id="mYear">
           ${(years.length?years:[cur]).map(y=>`<option value="${y}" ${y===cur?'selected':''}>${y}</option>`).join('')}
         </select>
@@ -3242,6 +3265,7 @@ function viewMaint(){
 
   const _bk=document.getElementById('back'); if(_bk) _bk.onclick=()=>{ state.view='list'; state.projectId=null; refresh() }
   const bind=(id,fn)=>{ const el=document.getElementById(id); if(el) el.onchange=fn }
+  bind('mRpt', e=>{ state.mRpt=e.target.value; viewMaint() })
   bind('mYear',e=>{ state.maintYear=e.target.value; viewMaint() })
   bind('mFrom',e=>{ state.maintFrom=e.target.value; viewMaint() })
   bind('mTo',  e=>{ state.maintTo=e.target.value;   viewMaint() })
@@ -3256,7 +3280,8 @@ function viewMaint(){
 // פירוט החשבונות שנקלטו ליישוב ולחודש — לבדיקה, לעריכה ולמחיקה
 function maintDetail(year, month, loc){
   const draw=()=>{
-    const rows=state.maint.filter(r=>Number(r.year)===year && Number(r.month)===month && (!loc||r.locality===loc))
+    const rows=state.maint.filter(r=>Number(r.year)===year && Number(r.month)===month && (!loc||r.locality===loc)
+        && mRptOk(r, state.mRpt||''))
       .sort((a,b)=>String(a.site||'').localeCompare(String(b.site||''),'he') || String(a.item_name||'').localeCompare(String(b.item_name||''),'he'))
     const tot=rows.reduce((s,r)=>s+Number(r.amount||0),0)
     const ed=canEdit()
@@ -3410,7 +3435,10 @@ const fKey = r => `${r.facility_id}|${r.category}`
 const wKey = r => `${r.wwtp_id}|${r.category}`
 const mCur = () => { const y=[...new Set(state.maint.map(r=>Number(r.year)))].sort((a,b)=>b-a)
   return Number(state.maintYear)||y[0]||new Date().getFullYear() }
-const mAll = () => state.fcM ? state.maint.concat(fcGet('M',state.maint,mCur(),mKey).rows) : state.maint
+// הגרפים מצייתים לאותו סינון של הלשונית
+const mAll = () => { const v=state.mRpt||''
+  const base = v ? state.maint.filter(r=>mRptOk(r,v)) : state.maint
+  return state.fcM ? base.concat(fcGet('M'+v,base,mCur(),mKey).rows) : base }
 const fCur = () => { const y=[...new Set(state.fEntries.map(r=>Number(r.year)))].sort((a,b)=>b-a)
   return Number(state.facYear)||y[0]||new Date().getFullYear() }
 const fAll = () => state.fcF ? state.fEntries.concat(fcGet('F',state.fEntries,fCur(),fKey).rows) : state.fEntries
