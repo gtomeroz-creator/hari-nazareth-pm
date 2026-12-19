@@ -625,7 +625,7 @@ import * as XLSX from 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm'
 const SUPABASE_URL = 'https://tahsjngaaakjbptujfne.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_qMpIAT8T-KhqdqqqF6L0ZQ_RGtNsl_U'
 const BUCKET = 'project-docs'
-const VERSION = '11.4'
+const VERSION = '11.5'
 
 // ברירת המחדל לחלוקת האומדן בתוכנית ההשקעות. בכל פרויקט אפשר לשנות
 // את האחוז של כל גורם, ואפס מבטל אותו לחלוטין — גם מהגרף.
@@ -747,7 +747,7 @@ function dueDate(submitted, days){
   eom.setDate(eom.getDate()+Number(days))
   return `${eom.getFullYear()}-${String(eom.getMonth()+1).padStart(2,'0')}-${String(eom.getDate()).padStart(2,'0')}`
 }
-const BUILD = '17.12.2026'
+const BUILD = '19.12.2026'
 
 // מערך האחזקה — רמה שלישית של הסיווג
 // ששת ראשי הפרקים בגיליונות האחזקה: מים/ביוב × אחזקה/היטלים/השקעות
@@ -1396,7 +1396,7 @@ function viewUsers(){
     <div class="crumb"><span>משתמשים</span></div>
     ${pend.length?`<div class="banner warn">${pend.length} משתמשים ממתינים לאישור.</div>`:''}
     <div class="card">
-      <div class="card-h"><h2>משתמשי המערכת</h2><span class="pnum">${state.users.length}</span></div>
+      <div class="card-h"><h2>משתמשי המערכת</h2><span class="pnum">${state.users.length}</span><span class="spacer"></span>${isAdmin()?`<button class="btn sm" id="auditBtn">יומן פעולות</button>`:''}</div>
       <div class="tbl-wrap"><table>
         <thead><tr><th>שם</th><th>אימייל</th><th>תפקיד</th><th>נרשם</th><th></th></tr></thead>
         <tbody>${state.users.map(u=>`
@@ -1421,6 +1421,7 @@ function viewUsers(){
       <b>צפייה בלבד</b> — קריאה של הכול, בלי שינוי. מתאים למפקחים ולגורמים חיצוניים.
     </div>`
   const _bk=document.getElementById('back'); if(_bk) _bk.onclick=()=>{ state.view='list'; state.projectId=null; refresh() }
+  const _ab=document.getElementById('auditBtn'); if(_ab) _ab.onclick=()=>auditModal()
   appEl().querySelectorAll('[data-role]').forEach(s=>s.onchange=async ()=>{
     const { error } = await sb.from('profiles').update({role:s.value}).eq('id',s.dataset.role)
     if(error) return toast(dbErr(error), true)
@@ -1432,6 +1433,117 @@ function viewUsers(){
     const { error } = await sb.from('profiles').update({role:'pending'}).eq('id',u.id)
     if(error) return toast(dbErr(error), true)
     toast('הגישה הוסרה'); await refresh()
+  })
+}
+
+/* ═══════════ יומן פעולות ═══════════ */
+// רישום אוטומטי של כל שינוי בטבלאות המהותיות: מי, מה, מתי, ומה היה לפני ואחרי.
+// נפתח מתוך לשונית המשתמשים ומוצג למנהל מערכת בלבד. היומן עצמו אינו ניתן
+// לעריכה או למחיקה מתוך המערכת, גם לא בידי מנהל.
+const AUD_TBL = {
+  projects:'פרויקטים', invoices:'חשבונות', contractors:'גורמים',
+  funding_sources:'מקורות מימון', funding_receipts:'תקבולי מימון',
+  guarantees:'ערבויות', documents:'מסמכים', vendors:'ספקים',
+  budget_allocations:'הקצאות תקציב', project_groups:'מקבצים',
+  profiles:'משתמשים', app_settings:'הגדרות'
+}
+const AUD_ACT = { INSERT:{t:'הוספה',c:'ok'}, UPDATE:{t:'עדכון',c:'other'}, DELETE:{t:'מחיקה',c:'warn'} }
+const AUD_FLD = {
+  name:'שם', full_name:'שם', title:'כותרת', type:'סוג', role:'תפקיד', email:'אימייל',
+  amount:'סכום', cumulative:'מצטבר', approved:'אושר', estimate:'אומדן עבודות',
+  total_budget_with_tax:'אומדן בתוכנית', ancillary_pct:'אחוז נלוות', pct:'אחוז',
+  stage:'שלב', status:'סטטוס', sector:'תחום', kind:'סוג', locality:'יישוב',
+  year:'שנה', date:'תאריך', expires_on:'בתוקף עד', notes:'הערות', active:'פעיל',
+  discount_base:'הנחת בסיס', discount_framework:'הנחת מסגרת', discount_extra:'הנחה נוספת',
+  vendor_id:'ספק', project_id:'פרויקט', contractor_id:'גורם', group_id:'מקבץ'
+}
+const audFld  = k => AUD_FLD[k] || k
+const audWhen = d => d ? new Date(d).toLocaleString('he-IL',
+  {day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—'
+const audVal  = v => {
+  if(v===null || v===undefined || v==='') return '—'
+  if(typeof v==='boolean') return v ? 'כן' : 'לא'
+  if(typeof v==='object')  return '…'
+  const s=String(v); return s.length>50 ? s.slice(0,50)+'…' : s
+}
+// תיאור השינוי: בעדכון מוצגים רק השדות שהשתנו, עם הערך הקודם לצד החדש.
+// בהוספה ובמחיקה מוצגים השדות המזהים בלבד, כדי שהשורה תישאר קריאה.
+function audWhat(r){
+  const c = r.changed || {}
+  if(r.action==='UPDATE'){
+    const rows=Object.entries(c).map(([k,v])=>
+      `<div><b>${esc(audFld(k))}</b> — היה ${esc(audVal(v&&v.was))}, עכשיו ${esc(audVal(v&&v.now))}</div>`)
+    return rows.length ? rows.join('') : '—'
+  }
+  const keys=['name','full_name','title','type','role','email','amount','stage','year']
+  const parts=keys.filter(k=>k in c && c[k]!==null && c[k]!=='')
+    .map(k=>`<b>${esc(audFld(k))}</b> ${esc(audVal(c[k]))}`)
+  return parts.length ? parts.join(' · ') : '—'
+}
+
+async function auditModal(){
+  if(!isAdmin()) return toast('היומן פתוח למנהל מערכת בלבד', true)
+  let rows=[], lim=300
+  const load = async ()=>{
+    const { data, error } = await sb.from('audit_log').select('*')
+      .order('at',{ascending:false}).limit(lim)
+    if(error){ toast(dbErr(error), true); return false }
+    rows = data || []; return true
+  }
+  if(!(await load())) return
+
+  modal('יומן פעולות', `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+      <select class="btn sm" id="audT" style="padding:5px">
+        <option value="">כל הטבלאות</option>
+        ${Object.entries(AUD_TBL).map(([k,t])=>`<option value="${k}">${t}</option>`).join('')}
+      </select>
+      <select class="btn sm" id="audA" style="padding:5px">
+        <option value="">כל הפעולות</option>
+        ${Object.entries(AUD_ACT).map(([k,a])=>`<option value="${k}">${a.t}</option>`).join('')}
+      </select>
+      <input class="btn sm" id="audQ" placeholder="חיפוש חופשי" style="padding:5px;flex:1;min-width:120px">
+    </div>
+    <div id="audBox"></div>
+    <div style="margin-top:12px;text-align:center">
+      <button class="btn sm" id="audMore">טעינת רשומות נוספות</button>
+    </div>`, (ov, close)=>{
+    const box=ov.querySelector('#audBox')
+    const draw=()=>{
+      const t=ov.querySelector('#audT').value
+      const a=ov.querySelector('#audA').value
+      const q=ov.querySelector('#audQ').value.trim()
+      const f=rows.filter(r =>
+        (!t || r.table_name===t) && (!a || r.action===a) &&
+        (!q || [r.actor_email||'', AUD_TBL[r.table_name]||r.table_name, JSON.stringify(r.changed||{})]
+                 .join(' ').includes(q)))
+      box.innerHTML = !f.length ? `<div class="banner info">אין רשומות להצגה.</div>` : `
+        <div class="tbl-wrap" style="max-height:360px;overflow-y:auto;border:1px solid var(--line);border-radius:8px">
+        <table>
+          <thead><tr><th>מתי</th><th>מי</th><th>פעולה</th><th>היכן</th><th>מה השתנה</th></tr></thead>
+          <tbody>${f.map(r=>`
+            <tr>
+              <td class="num" style="font-size:12px;white-space:nowrap">${esc(audWhen(r.at))}</td>
+              <td class="pname" style="font-size:12px">${esc(r.actor_email||'—')}</td>
+              <td><span class="tag ${(AUD_ACT[r.action]||{}).c||'other'} sm">${esc((AUD_ACT[r.action]||{}).t||r.action)}</span></td>
+              <td style="font-size:12px;color:var(--ink2)">${esc(AUD_TBL[r.table_name]||r.table_name)}${r.row_id?` <span class="pnum">${esc(String(r.row_id).slice(0,8))}</span>`:''}</td>
+              <td style="font-size:12px;line-height:1.6">${audWhat(r)}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table></div>
+        <div class="pnum" style="margin-top:8px">מוצגות ${f.length} רשומות מתוך ${rows.length} שנטענו</div>`
+    }
+    // סינון אינו "הקלדת מידע": עוצרים את האירוע כדי שהסגירה לא תבקש אישור.
+    ;['#audT','#audA','#audQ'].forEach(s=>{
+      const el=ov.querySelector(s)
+      el.addEventListener('input',  e=>e.stopPropagation())
+      el.addEventListener('change', e=>e.stopPropagation())
+    })
+    ov.querySelector('#audT').onchange=draw
+    ov.querySelector('#audA').onchange=draw
+    ov.querySelector('#audQ').oninput=draw
+    ov.querySelector('#audMore').onclick=async ()=>{ lim+=300; if(await load()) draw() }
+    draw()
   })
 }
 
